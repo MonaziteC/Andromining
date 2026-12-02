@@ -1,5 +1,7 @@
 # Andromining
 
+[简体中文](README.zh-CN.md) · [App build / 应用构建](https://github.com/MonaziteC/Andromining/actions/workflows/build-app.yml)
+
 **Android modular mining runtime · Android 模块化挖矿与异构计算项目**
 
 Andromining separates the Android application from native algorithm payloads. The universal APK contains the UI, monitor, log and payload loader; it contains no mining engine. A compatible, explicitly imported AMP supplies the mining implementation. The first public algorithm line is Pearl (PRL) for Snapdragon 8 Gen 3 / Hexagon v75.
@@ -40,7 +42,7 @@ A prior valid equal-work ABBA adoption run reported +4.383% end-to-end and +2.22
 
 ### Build / 构建
 
-App: JDK 17, Gradle 8.13, Android SDK platform 36.1; run `gradle --no-daemon assembleDebug` at the repository root. The debug APK output is `app/build/outputs/apk/debug/app-debug.apk`. The APK is independent of the payload.
+App: JDK 17, Gradle 8.13, Android SDK platform 36.1; run `gradle --no-daemon assembleDebug` at the repository root. The debug APK output is `app/build/outputs/apk/debug/app-debug.apk`. Successful GitHub Actions runs provide the APK, SHA-256 and notices as a build artifact. CI debug signing is not a stable release-signing key; Android may reject an update over an APK signed by another key. The APK is independent of the payload.
 
 Algorithm: see [kernel source, interfaces and build requirements](algorithms/pearl-v75/README.md). No Qualcomm SDK, vendor firmware or proprietary binaries are redistributed as source.
 
