@@ -38,6 +38,12 @@ final class DashboardViews {
             long now=frozenAt>0?frozenAt:android.os.SystemClock.elapsedRealtime();
             while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
             double max=0;for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L)max=Math.max(max,data[k]);}
+            if(max==0&&size==0){
+                p.setColor(ink);p.setAlpha(38);p.setStrokeWidth(dp(getContext(),1));c.drawLine(left,bottom,right,bottom,p);
+                p.setAlpha(155);p.setTextSize(dp(getContext(),13));p.setTextAlign(Paint.Align.CENTER);c.drawText("暂无吞吐采样", (left+right)/2,(top+bottom)/2,p);
+                p.setTextSize(dp(getContext(),11));p.setAlpha(115);c.drawText("开始计算后显示实时趋势",(left+right)/2,(top+bottom)/2+dp(getContext(),21),p);
+                p.setTextAlign(Paint.Align.LEFT);p.setAlpha(255);return;
+            }
             double unit=max>=1e12?1e12:max>=1e9?1e9:max>=1e6?1e6:1;
             String suffix=unit==1e12?"T":unit==1e9?"G":unit==1e6?"M":"";
             double ymax=max>0?Math.ceil(max/unit*1.10*2)/2*unit:1e12;
@@ -48,15 +54,19 @@ final class DashboardViews {
                 p.setAlpha(180);c.drawText(String.format(Locale.US,"%.1f%s",ymax/unit*i/3,suffix),right+dp(getContext(),4),y+dp(getContext(),3),p);
             }
             if(size>0){
-                line.reset();long last=0;int count=0;
+                line.reset();area.reset();long last=0;int count=0;float prevX=0;
                 for(int i=0;i<size;i++){
                     int k=(head-size+i+data.length)%data.length;
                     if(times[k]<now-windowSeconds*1000L)continue;
                     float x=right-(right-left)*Math.max(0,now-times[k])/(windowSeconds*1000f);
                     float y=bottom-(bottom-top)*(float)(data[k]/ymax);
-                    if(count==0||times[k]-last>1800)line.moveTo(x,y);else line.lineTo(x,y);
-                    last=times[k];count++;
+                    if(count==0||times[k]-last>1800){
+                        if(count>0){area.lineTo(prevX,bottom);area.close();}
+                        line.moveTo(x,y);area.moveTo(x,bottom);area.lineTo(x,y);
+                    }else{line.lineTo(x,y);area.lineTo(x,y);}
+                    prevX=x;last=times[k];count++;
                 }
+                if(count>0){area.lineTo(prevX,bottom);area.close();p.setStyle(Paint.Style.FILL);p.setAlpha(255);p.setShader(new LinearGradient(0,top,0,bottom,0x3896e1ce,0x0096e1ce,Shader.TileMode.CLAMP));c.drawPath(area,p);p.setShader(null);}
                 p.setColor(accent);p.setAlpha(255);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(getContext(),2));p.setStrokeJoin(Paint.Join.ROUND);c.drawPath(line,p);p.setStyle(Paint.Style.FILL);
                 for(int i=0;i<size;i++){
                     int k=(head-size+i+data.length)%data.length;
@@ -109,10 +119,10 @@ final class DashboardViews {
     private static final class Tile extends LinearLayout {
         private final TextView value;
         private final Meter meter;
-        Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,10),dp(c,7),dp(c,10),dp(c,7));
-            GradientDrawable bg=new GradientDrawable();bg.setColor(0xff253140);bg.setCornerRadius(dp(c,14));setBackground(bg);
+        Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,12),dp(c,10),dp(c,12),dp(c,10));
+            GradientDrawable bg=new GradientDrawable();bg.setColor(0xff253140);bg.setCornerRadius(dp(c,12));setBackground(bg);
             TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
-            value=new TextView(c);value.setText("—");value.setTextSize(20);value.setTypeface(null,Typeface.BOLD);addView(value);
+            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL);addView(value);
             meter=new Meter(c);LayoutParams lp=new LayoutParams(-1,dp(c,4));lp.topMargin=dp(c,5);addView(meter,lp);
         }
         void set(double v,String unit,double max,double warn,double hot){
