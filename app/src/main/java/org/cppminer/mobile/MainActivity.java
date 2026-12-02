@@ -279,7 +279,7 @@ public class MainActivity extends AppCompatActivity {
         rangeGroup.addOnButtonCheckedListener((group,id,checked)->{if(checked){View v=group.findViewById(id);if(v!=null)chart.setWindowSeconds((Integer)v.getTag());}});
         details=text("60 秒均值：—  ·  接受 / 拒绝：—",13);add(hero,details,8);
         miningFab=new ExtendedFloatingActionButton(this);miningFab.setText("开始挖矿");
-        miningFab.setBackgroundTintList(ColorStateList.valueOf(MaterialColors.getColor(miningFab,com.google.android.material.R.attr.colorPrimary,0xff93e3cf)));
+        miningFab.setBackgroundTintList(ColorStateList.valueOf(MaterialColors.getColor(miningFab,androidx.appcompat.R.attr.colorPrimary,0xff93e3cf)));
         int onPrimary=MaterialColors.getColor(miningFab,com.google.android.material.R.attr.colorOnPrimary,0xff00382e);
         miningFab.setTextColor(onPrimary);miningFab.setIconTint(ColorStateList.valueOf(onPrimary));
         FrameLayout.LayoutParams fabP=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
