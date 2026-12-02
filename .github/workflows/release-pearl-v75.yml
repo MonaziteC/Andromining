@@ -1,0 +1,67 @@
+name: Publish Pearl V75 stable AMP
+on:
+  push:
+    branches: ['release-transfer/pearl-v75-1.1']
+    paths: ['release-input/**']
+permissions:
+  contents: write
+concurrency:
+  group: pearl-v75-1.1-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate fixed production binary and accompanying notices
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          python3 - <<'PY'
+          import base64,hashlib,json,zipfile
+          from pathlib import Path
+          source=Path("release-input")
+          idx=json.loads((source/"index.json").read_text())
+          assert idx["build_commit"]=="097a697bc51411403996dab1bcd2a0dd76bcc25e"
+          allowed={"Pearl-V75-1.1.amp","release-notices.zip","SHA256.txt"}
+          assert set(idx["files"])==allowed
+          for name,meta in idx["files"].items():
+              parts=meta["parts"]
+              assert all(Path(p).name==p and p.startswith(name+".") and p.endswith(".b64") for p in parts)
+              data=b"".join(base64.b64decode((source/p).read_text(),validate=True) for p in parts)
+              assert len(data)==meta["bytes"] and hashlib.sha256(data).hexdigest()==meta["sha256"],name
+              (Path("release")/name).write_bytes(data)
+          with zipfile.ZipFile("release/Pearl-V75-1.1.amp") as z:
+              m=json.loads(z.read("manifest.json"))
+              assert m["version"]=="1.1" and m["source_commit"]==idx["build_commit"]
+              assert m["payload_api"]==1 and m["dsp_arch"]=="v75" and m["abi"]=="arm64-v8a"
+              assert m["algorithm_policy"]["algorithm"]=="P569" and m["algorithm_policy"]["max_algorithms"]==1
+              assert m["algorithm_policy"]["selection"]=="fixed" and not m["algorithm_policy"]["abba"]
+              assert m["algorithm_policy"]["startup_oracle"] and m["algorithm_policy"]["fail_closed"]
+              expected={"lib/engine.so","dsp-v75-hmx472/libpearlx_hmx472_skel.so","LICENSE.txt","THIRD-PARTY-NOTICES.zip"}
+              assert set(m["files"])==expected and set(z.namelist())==expected|{"manifest.json"}
+              for f,h in m["files"].items():assert hashlib.sha256(z.read(f)).hexdigest()==h
+              assert z.read("THIRD-PARTY-NOTICES.zip")==Path("release/release-notices.zip").read_bytes()
+              host=z.read("lib/engine.so");dsp=z.read("dsp-v75-hmx472/libpearlx_hmx472_skel.so")
+              assert host[:6]==b"\x7fELF\x02\x01" and int.from_bytes(host[18:20],"little")==183
+              assert dsp[:6]==b"\x7fELF\x01\x01" and int.from_bytes(dsp[18:20],"little")==164 and int.from_bytes(dsp[36:40],"little")&0xfff==0x75
+          with zipfile.ZipFile("release/release-notices.zip") as z:
+              assert {"CPPminer-MIT.txt","Pearl-root-ISC.txt","THIRD_PARTY_NOTICES.md","rust-dependencies.json"}.issubset(z.namelist())
+          print("Stable P569 AMP, architectures, exact file hashes and notices PASS")
+          PY
+          (cd release && sha256sum -c SHA256.txt)
+          mv release/release-notices.zip release/THIRD-PARTY-NOTICES.zip
+      - name: Publish stable release, never overwrite existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view pearl-v75-1.1 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing overwrite'
+            exit 1
+          fi
+          gh release create pearl-v75-1.1 release/Pearl-V75-1.1.amp release/SHA256.txt release/THIRD-PARTY-NOTICES.zip --target "$(git ls-remote origin refs/heads/main | cut -f1)" --title 'Pearl V75 Release 1.1 — P569' --notes 'Stable fixed P569 algorithm for Snapdragon 8 Gen 3 / SM8650, Hexagon v75. Import AMP in Andromining 1.0.4. P567 Stage and P568 Fold, startup correctness checks retained, no experimental ABBA selection. Rebuilt Host and DSP; file integrity and architecture validated. Device evidence refers to the prior P569 path; this exact new binary is not yet device-tested. Public repository contains the production compute kernels and app, not yet the complete independently rebuildable native runtime. No SDK libraries are bundled. See attached license notices.'
+      - name: Remove transient release transfer branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/release-transfer/pearl-v75-1.1"
