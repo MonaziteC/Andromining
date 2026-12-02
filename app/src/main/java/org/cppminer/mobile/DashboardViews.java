@@ -63,27 +63,41 @@ final class DashboardViews {
                     if(times[k]>=now-windowSeconds*1000L&&(i==0||times[k]-times[(k+data.length-1)%data.length]>1800))c.drawCircle(right-(right-left)*Math.max(0,now-times[k])/(windowSeconds*1000f),bottom-(bottom-top)*(float)(data[k]/ymax),dp(getContext(),2),p);
                 }
             }
-            p.setColor(ink);p.setAlpha(160);c.drawText(windowSeconds==60?"-60s":"-"+windowSeconds/60+"m",left,getHeight()-dp(getContext(),5),p);c.drawText("现在",right-dp(getContext(),24),getHeight()-dp(getContext(),5),p);p.setAlpha(255);
+            p.setColor(ink);p.setAlpha(160);c.drawText(windowSeconds==60?"-60s":"-"+windowSeconds/60+"m",left,getHeight()-dp(getContext(),5),p);c.drawText(frozenAt>0?"停止时": "现在",right-dp(getContext(),36),getHeight()-dp(getContext(),5),p);p.setAlpha(255);
         }
     }
     static final class SensorGrid extends LinearLayout {
         private final Tile[] tiles=new Tile[10];
-        private final TextView status;
+        private final TextView status,more;
+        private final LinearLayout grid;
+        private boolean expanded=false;
+        private int availableMask=-1;
         SensorGrid(Context c){super(c);setOrientation(VERTICAL);
             String[] names={"HVX","HMX","CPU","GPU","电池","NPU","SoC","外壳","电池净功率","内存"};
-            for(int r=0;r<5;r++){
-                LinearLayout row=new LinearLayout(c);row.setOrientation(HORIZONTAL);
-                for(int k=0;k<2;k++){
-                    int i=r*2+k;tiles[i]=new Tile(c,names[i]);LayoutParams lp=new LayoutParams(0,-2,1);
-                    if(k==1)lp.leftMargin=dp(c,8);row.addView(tiles[i],lp);
-                }
-                LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,7);addView(row,lp);
+            grid=new LinearLayout(c);grid.setOrientation(VERTICAL);addView(grid,new LayoutParams(-1,-2));
+            for(int i=0;i<tiles.length;i++)tiles[i]=new Tile(c,names[i]);
+            more=new TextView(c);more.setTextSize(13);more.setTextColor(0xff96e1ce);more.setGravity(android.view.Gravity.CENTER_VERTICAL);more.setMinHeight(dp(c,48));more.setOnClickListener(v->{expanded=!expanded;rebuild(availableMask);});addView(more,new LayoutParams(-1,-2));
+            status=new TextView(c);status.setTextSize(12);status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
+            LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,4);addView(status,lp);rebuild(0);
+        }
+        private void rebuild(int mask){
+            availableMask=mask;
+            for(Tile tile:tiles){android.view.ViewParent parent=tile.getParent();if(parent instanceof LinearLayout)((LinearLayout)parent).removeView(tile);}
+            grid.removeAllViews();
+            LinearLayout row=null;int count=0;
+            int[] order={0,1,5,2,3,4,6,7,8,9};
+            for(int i:order){
+                if(i<8&&!expanded&&(mask&(1<<i))==0)continue;
+                if(count%2==0){row=new LinearLayout(getContext());row.setOrientation(HORIZONTAL);LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(getContext(),7);grid.addView(row,lp);}
+                LayoutParams lp=new LayoutParams(0,-2,1);if(count%2==1)lp.leftMargin=dp(getContext(),8);row.addView(tiles[i],lp);count++;
             }
-            status=new TextView(c);status.setTextSize(11);status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
-            LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,10);addView(status,lp);
+            if(count%2!=0&&row!=null)row.addView(new View(getContext()),new LayoutParams(0,1,1));
+            int missing=8-Integer.bitCount(mask&255);
+            more.setVisibility(missing==0?View.GONE:View.VISIBLE);more.setText((expanded?"收起不可读传感器  ∧":"其他传感器 · "+missing+" 项不可读  ∨"));
         }
         void update(ThermalMonitor.Sample s){
             double[] t={s.hvx.value,s.hmx.value,s.cpu.value,s.gpu.value,s.battery,s.nsp.value,s.soc.value,s.skin.value};
+            int mask=0;for(int i=0;i<t.length;i++)if(Double.isFinite(t[i]))mask|=1<<i;if(mask!=availableMask)rebuild(mask);
             for(int i=0;i<t.length;i++)tiles[i].set(t[i],"°C",i==4?45:100,i==4?40:85,i==4?45:95);
             tiles[8].set(Double.isFinite(s.power)?Math.abs(s.power):Double.NaN,"W",15,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY);
             tiles[9].set(s.memUse,"%",100,80,95);
