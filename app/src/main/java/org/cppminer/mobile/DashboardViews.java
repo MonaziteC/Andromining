@@ -18,11 +18,13 @@ final class DashboardViews {
         private int windowSeconds=60;
         void setWindowSeconds(int seconds){windowSeconds=seconds;invalidate();}
         private int size=0,head=0;
+        private long frozenAt=0;
+        void freeze(){frozenAt=android.os.SystemClock.elapsedRealtime();invalidate();}
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path line=new Path(),area=new Path();
         RateChart(Context c){super(c);setNativeMode(false);}
         void setNativeMode(boolean mode){nativeMode=mode;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
-        void reset(){size=head=0;invalidate();}
+        void reset(){size=head=0;frozenAt=0;invalidate();}
         void add(double x,long at){if(!Double.isFinite(x)||x<0||at<=0)return;
             if(size>0&&at<=times[(head+data.length-1)%data.length])return;
             data[head]=x;times[head]=at;head=(head+1)%data.length;size=Math.min(size+1,data.length);invalidate();}
@@ -33,7 +35,7 @@ final class DashboardViews {
             int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
             p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
             c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
-            long now=android.os.SystemClock.elapsedRealtime();
+            long now=frozenAt>0?frozenAt:android.os.SystemClock.elapsedRealtime();
             while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
             double max=0;for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L)max=Math.max(max,data[k]);}
             double unit=max>=1e12?1e12:max>=1e9?1e9:max>=1e6?1e6:1;
@@ -93,10 +95,10 @@ final class DashboardViews {
     private static final class Tile extends LinearLayout {
         private final TextView value;
         private final Meter meter;
-        Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,12),dp(c,9),dp(c,12),dp(c,9));
-            GradientDrawable bg=new GradientDrawable();bg.setColor(color(this,com.google.android.material.R.attr.colorSurfaceContainerHighest,0xff263344));bg.setCornerRadius(dp(c,14));setBackground(bg);
+        Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,10),dp(c,7),dp(c,10),dp(c,7));
+            GradientDrawable bg=new GradientDrawable();bg.setColor(0xff253140);bg.setCornerRadius(dp(c,14));setBackground(bg);
             TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
-            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(null,Typeface.BOLD);addView(value);
+            value=new TextView(c);value.setText("—");value.setTextSize(20);value.setTypeface(null,Typeface.BOLD);addView(value);
             meter=new Meter(c);LayoutParams lp=new LayoutParams(-1,dp(c,4));lp.topMargin=dp(c,5);addView(meter,lp);
         }
         void set(double v,String unit,double max,double warn,double hot){

@@ -67,6 +67,11 @@ public class MainActivity extends AppCompatActivity {
     private NavigationRailView rail;
     private boolean wideNav=false, editingIme=false;
     private int pageId=1, logMode=0;
+    private TextView avgMetric,peakMetric,sharesMetric,eventsView,sessionPool,sessionStatus,logSummary,toolbarStatus,effMetric;
+    private double sessionPeak=Double.NaN,lastLive=Double.NaN,lastPower=Double.NaN;
+    private final ArrayList<MaterialButton> logFilters=new ArrayList<>();
+    private long lastOverviewRevision=-1;
+    private boolean poolConnected=false;
     private String logQuery="";
     private TextView payloadLabel,engine;
     private Button importPayload,selectPayload;
@@ -107,7 +112,7 @@ public class MainActivity extends AppCompatActivity {
                 nativeRateGapMs=lastRateReceived==0?0:received-lastRateReceived;
                 rateSeq=seq;nativeRateSpan=interval;lastRateReceived=received;
                 chart.add(live,Math.min(received,rateOffsetMs+end));
-                rate.setText(fmt(live));
+                rate.setText(fmt(live));recordLive(live);
             });
         }catch(RuntimeException ignored){}
     }
@@ -125,7 +130,7 @@ public class MainActivity extends AppCompatActivity {
                         ThermalMonitor.Sample sample=thermalMonitor.sample();
                         ui.post(()->{
                             if(!monitorVisible||epoch!=monitorEpoch)return;
-                            sensors.update(sample);
+                            sensors.update(sample);lastPower="discharging".equals(sample.powerKind)?Math.abs(sample.power):Double.NaN;refreshOverview();
                             if(!running&&!diagnostic)details.setText("60 秒均值：—  ·  接受 / 拒绝：—");
                             if(sample.time-lastSensorLog>=2000){
                                 lastSensorLog=sample.time;
@@ -197,9 +202,9 @@ public class MainActivity extends AppCompatActivity {
         TextView t=text(label,18);t.setTypeface(null,Typeface.BOLD);return t;
     }
     private LinearLayout card(LinearLayout page,int top) {
-        MaterialCardView c=new MaterialCardView(this);c.setRadius(dp(24));c.setCardElevation(0);
+        MaterialCardView c=new MaterialCardView(this);c.setRadius(dp(20));c.setCardElevation(0);
         c.setCardBackgroundColor(MaterialColors.getColor(c,com.google.android.material.R.attr.colorSurfaceContainer,0xff202c3e));
-        c.setStrokeWidth(0);LinearLayout content=vertical(20);c.addView(content);add(page,c,top);return content;
+        c.setStrokeWidth(0);LinearLayout content=vertical(18);c.addView(content);add(page,c,top);return content;
     }
     private MaterialButton action(String label,boolean outlined) {
         MaterialButton b=new MaterialButton(this,null,outlined?com.google.android.material.R.attr.materialButtonOutlinedStyle:com.google.android.material.R.attr.materialButtonStyle);
@@ -218,13 +223,61 @@ public class MainActivity extends AppCompatActivity {
             focused.clearFocus();
         }
     }
+    private TextView muted(String label,int size){
+        TextView v=text(label,size);v.setTextColor(MaterialColors.getColor(v,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffaab8ca));return v;
+    }
+    private android.graphics.drawable.GradientDrawable panel(int color,int radius){
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(radius));return bg;
+    }
+    private TextView metric(LinearLayout row,String label){
+        LinearLayout item=vertical(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMarginEnd(dp(6));row.addView(item,p);
+        add(item,muted(label,12),0);TextView value=text("—",20);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(item,value,4);return value;
+    }
+    private String poolHost(){
+        if(pool==null)return "未配置";
+        String raw=pool.getText().toString().trim();if(raw.isEmpty())return "未配置";
+        try{URI u=new URI(raw.contains("://")?raw:"stratum+tcp://"+raw);return u.getHost()==null?"已配置":u.getHost()+(u.getPort()>0?":"+u.getPort():"");}catch(Exception e){return "已配置";}
+    }
+    private void recordLive(double value){
+        if(!Double.isFinite(value)||value<0)return;
+        lastLive=value;sessionPeak=Double.isFinite(sessionPeak)?Math.max(sessionPeak,value):value;
+        if(peakMetric!=null)peakMetric.setText(fmt(sessionPeak));
+    }
+    private void resetMetrics(){
+        sessionPeak=lastLive=Double.NaN;poolConnected=false;
+        if(avgMetric!=null){avgMetric.setText("—");peakMetric.setText("—");sharesMetric.setText("—");effMetric.setText("—");}
+    }
+    private static boolean isIssue(String line){
+        String low=line.toLowerCase(Locale.ROOT).replaceAll("\"error\"\\s*:\\s*null","").replaceAll("errors?=0\\b","").replaceAll("mismatch=0\\b","");
+        return low.matches(".*(?:\\bwarn(?:ing)?\\b|\\berror\\b|\\bfailed\\b|\\bfail\\b|\\bwatchdog\\b|\\bexception\\b|\\btimeout\\b).*")||line.contains("失败")||line.contains("过热")||line.contains("异常退出");
+    }
+    private void refreshOverview(){
+        if(toolbarStatus!=null){toolbarStatus.setText(running?(poolConnected?"●  矿池已连接":"●  运行中"):"○  未运行");toolbarStatus.setTextColor(running?0xff96e1ce:0xffaab8ca);}
+        if(sessionPool!=null)sessionPool.setText(poolHost());
+        if(sessionStatus!=null)sessionStatus.setText(running?(poolConnected?"矿池已连接":"连接 / 初始化中"):"未运行");
+        if(effMetric!=null)effMetric.setText(running&&Double.isFinite(lastLive)&&Double.isFinite(lastPower)&&lastPower>0.5?fmt(lastLive/lastPower)+"/W":"—");
+        long rev;String tail;
+        synchronized(logLock){rev=logRevision;if(rev==lastOverviewRevision)return;tail=logTail.toString();}
+        lastOverviewRevision=rev;
+        String[] lines=tail.split("\\n");int issues=0,passes=0,summary=0;ArrayList<String> events=new ArrayList<>();
+        for(int i=lines.length-1;i>=0;i--){String line=lines[i];if(isIssue(line))issues++;if(line.contains("PASS"))passes++;if(isSummary(line))summary++;
+            if(events.size()<3&&(isIssue(line)||line.contains("PASS")||line.contains("POOL_SESSION_READY")||line.contains("accepted")||line.startsWith("[PAYLOAD]"))){String v=compactLine(line);if(v==null)v=line;if(v.length()>110)v=v.substring(0,107)+"…";events.add(v);}
+        }
+        if(eventsView!=null)eventsView.setText(events.isEmpty()?"暂无运行事件":String.join("\n\n",events));
+        if(logSummary!=null)logSummary.setText("通过记录  "+passes+"\n摘要记录  "+summary+"\n警告 / 错误  "+issues+"\n\n仅统计当前内存缓冲区");
+    }
+    private void selectLogMode(int mode){
+        logMode=mode;
+        for(MaterialButton button:logFilters){boolean selected=((Integer)button.getTag())==mode;button.setChecked(selected);button.setBackgroundTintList(ColorStateList.valueOf(selected?0xff284b46:0xff1a2330));button.setTextColor(selected?0xffa9e9d8:0xffdce6f1);}
+        refreshLog(true);
+    }
     private void syncFab(){
         if(miningFab==null)return;
         boolean stopping=!running&&engineBusy.get();
         miningFab.setEnabled(running||(!stopping&&!importBusy.get()));
         miningFab.setText(running?"停止挖矿":stopping?"停止中…":importBusy.get()?"导入中…":"开始挖矿");
         miningFab.setIconResource(running?R.drawable.ic_stop_mining:R.drawable.ic_play_mining);
-        miningFab.setContentDescription(miningFab.getText());
+        miningFab.setContentDescription(miningFab.getText());refreshOverview();
     }
     private void columns(LinearLayout row,LinearLayout left,LinearLayout right,boolean expanded){
         row.setOrientation(expanded?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
@@ -248,9 +301,11 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout root=vertical(0);
         root.setFocusableInTouchMode(true);
         root.setBackgroundColor(MaterialColors.getColor(root,com.google.android.material.R.attr.colorSurface,0xff101824));setContentView(root);
-        MaterialToolbar toolbar=new MaterialToolbar(this);toolbar.setTitle("Andromining");toolbar.setSubtitle("Universal  /  1.1-preview1");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
+        LinearLayout toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(20),0,dp(24),0);
+        LinearLayout brand=vertical(0);TextView brandTitle=text("Andromining",22);brandTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(brand,brandTitle,0);add(brand,muted("Universal  ·  1.1-preview2",12),2);toolbar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        toolbarStatus=text("○  未运行",13);toolbar.addView(toolbarStatus,new LinearLayout.LayoutParams(-2,-2));root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.HORIZONTAL);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
-        rail=new NavigationRailView(this);body.addView(rail,new LinearLayout.LayoutParams(dp(80),-1));rail.setVisibility(View.GONE);
+        rail=new NavigationRailView(this);body.addView(rail,new LinearLayout.LayoutParams(dp(80),-1));rail.setVisibility(View.GONE);rail.setBackgroundColor(0xff18222e);
         FrameLayout frame=new FrameLayout(this);body.addView(frame,new LinearLayout.LayoutParams(0,-1,1));
         LinearLayout home=vertical(16),settings=vertical(16),logs=vertical(16);
         LinearLayout homeLeft=vertical(0),homeRight=vertical(0),settingsLeft=vertical(0),settingsRight=vertical(0);
@@ -261,10 +316,10 @@ public class MainActivity extends AppCompatActivity {
         frame.addView(homeFrame,new FrameLayout.LayoutParams(-1,-1));frame.addView(config,new FrameLayout.LayoutParams(-1,-1));frame.addView(logs,new FrameLayout.LayoutParams(-1,-1));
         threads=Math.max(1,Runtime.getRuntime().availableProcessors()/2);
         String soc=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL:Build.HARDWARE;
-        LinearLayout hero=card(homeLeft,4);
-        add(hero,text("实际挖矿吞吐（10 秒）",14),0);
-        rate=text("—",38);rate.setTypeface(null,Typeface.BOLD);add(hero,rate,8);
-        state=text("未运行",15);add(hero,state,8);
+        LinearLayout hero=card(homeLeft,0);
+        add(hero,muted("实际挖矿吞吐 · 10 秒窗口 / RPC",13),0);
+        rate=text("—",46);rate.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(hero,rate,5);
+        state=muted("未运行",13);add(hero,state,4);
         LinearLayout ranges=new LinearLayout(this);ranges.setOrientation(LinearLayout.HORIZONTAL);
         com.google.android.material.button.MaterialButtonToggleGroup rangeGroup=new com.google.android.material.button.MaterialButtonToggleGroup(this);
         rangeGroup.setSingleSelection(true);rangeGroup.setSelectionRequired(true);
@@ -277,7 +332,11 @@ public class MainActivity extends AppCompatActivity {
         ranges.addView(rangeGroup);add(hero,ranges,8);
         chart=new DashboardViews.RateChart(this);hero.addView(chart,new LinearLayout.LayoutParams(-1,dp(200)));
         rangeGroup.addOnButtonCheckedListener((group,id,checked)->{if(checked){View v=group.findViewById(id);if(v!=null)chart.setWindowSeconds((Integer)v.getTag());}});
-        details=text("60 秒均值：—  ·  接受 / 拒绝：—",13);add(hero,details,8);
+        View rule=new View(this);rule.setBackgroundColor(0xff344453);hero.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));
+        LinearLayout stats=new LinearLayout(this);stats.setOrientation(LinearLayout.HORIZONTAL);add(hero,stats,12);
+        avgMetric=metric(stats,"60 秒均值");peakMetric=metric(stats,"本次采样峰值");sharesMetric=metric(stats,"接受 / 拒绝");
+        details=muted("等待计算数据",12);add(hero,details,8);
+        LinearLayout events=card(homeLeft,16);add(events,heading("最近运行事件"),0);eventsView=muted("暂无运行事件",13);eventsView.setMaxLines(7);add(events,eventsView,10);
         miningFab=new ExtendedFloatingActionButton(this);miningFab.setText("开始挖矿");
         miningFab.setBackgroundTintList(ColorStateList.valueOf(MaterialColors.getColor(miningFab,androidx.appcompat.R.attr.colorPrimary,0xff93e3cf)));
         int onPrimary=MaterialColors.getColor(miningFab,com.google.android.material.R.attr.colorOnPrimary,0xff00382e);
@@ -285,12 +344,15 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams fabP=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
         fabP.setMarginEnd(dp(16));fabP.bottomMargin=dp(16);homeFrame.addView(miningFab,fabP);
         miningFab.setOnClickListener(v->{if(running)halt("手动停止");else begin();});syncFab();
-        LinearLayout dev=card(homeRight,4);add(dev,heading("设备监测"),0);
+        LinearLayout dev=card(homeRight,0);add(dev,heading("设备与热状态"),0);
         hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
         sensors=new DashboardViews.SensorGrid(this);add(dev,sensors,12);
-        LinearLayout sessionCard=card(homeLeft,16);add(sessionCard,heading("当前算法载荷"),0);
+        LinearLayout sessionCard=card(homeRight,16);add(sessionCard,heading("当前计算会话"),0);
         engine=text("",14);add(sessionCard,engine,8);
-        add(settingsLeft,heading("计算配置"),0);LinearLayout form=card(settingsLeft,12);add(form,heading("矿池与账户"),0);
+        sessionPool=muted("未配置",12);add(sessionCard,sessionPool,6);
+        sessionStatus=muted("未运行",12);add(sessionCard,sessionStatus,4);
+        LinearLayout energyRow=new LinearLayout(this);add(sessionCard,energyRow,10);effMetric=metric(energyRow,"净放电能效估算");
+        LinearLayout form=card(settingsLeft,0);add(form,heading("矿池与账户"),0);add(form,muted("连接参数与收款地址",13),5);
         pool=field(form,"矿池",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         wallet=field(form,"钱包 / 收款地址",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         pool.setImeOptions(EditorInfo.IME_ACTION_NEXT);
@@ -305,10 +367,12 @@ public class MainActivity extends AppCompatActivity {
         });
         pool.setText(getPreferences(0).getString("pool",""));
         wallet.setText(getPreferences(0).getString("wallet",""));
-        LinearLayout payloadCard=card(settingsRight,4);add(payloadCard,heading("算法载荷"),0);
-        payloadLabel=text("未选择载荷",14);add(payloadCard,payloadLabel,12);
-        importPayload=action("从存储导入 .amp",true);add(payloadCard,importPayload,8);
-        selectPayload=action("选择 / 管理载荷",true);add(payloadCard,selectPayload,8);
+        LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
+        LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
+        add(payloadInfo,muted("当前选中",12),0);payloadLabel=text("未选择载荷",15);add(payloadInfo,payloadLabel,5);
+        LinearLayout payloadActions=new LinearLayout(this);payloadActions.setOrientation(LinearLayout.HORIZONTAL);add(payloadCard,payloadActions,8);
+        importPayload=action("导入 AMP",true);payloadActions.addView(importPayload,new LinearLayout.LayoutParams(0,-2,1));
+        selectPayload=action("管理载荷",true);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
         LinearLayout runCard=card(settingsRight,16);add(runCard,heading("运行设置"),0);
         importPayload.setOnClickListener(v->{
             if(managementBlocked())return;
@@ -335,15 +399,15 @@ public class MainActivity extends AppCompatActivity {
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7502);
                 }).show();
         });
-        MaterialButton save=action("保存配置",false);add(form,save,16);save.setOnClickListener(v->{getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();hideEditorKeyboard();root.requestFocus();if(wideNav)rail.setSelectedItemId(1);else navigation.setSelectedItemId(1);});
+        MaterialButton save=action("保存配置",false);LinearLayout.LayoutParams saveP=new LinearLayout.LayoutParams(-2,-2);saveP.gravity=Gravity.END;saveP.topMargin=dp(16);form.addView(save,saveP);save.setOnClickListener(v->{getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();hideEditorKeyboard();root.requestFocus();if(wideNav)rail.setSelectedItemId(1);else navigation.setSelectedItemId(1);});
         try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
         showPayload();
 
-        LinearLayout logHeader=new LinearLayout(this);logHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView logTitle=heading("运行日志");logHeader.addView(logTitle,new LinearLayout.LayoutParams(0,-2,1));
-        MaterialButton brief=action("复制摘要",false);logHeader.addView(brief);
-        MaterialButton copy=action("复制完整",true);logHeader.addView(copy);add(logs,logHeader,0);
-        MaterialButton export=action("导出完整 .log",true);add(logs,export,8);export.setOnClickListener(v->exportLog());
+        LinearLayout logHeader=vertical(0);add(logs,logHeader,0);add(logHeader,heading("运行日志"),0);
+        HorizontalScrollView actionScroll=new HorizontalScrollView(this);actionScroll.setHorizontalScrollBarEnabled(false);LinearLayout logActions=new LinearLayout(this);logActions.setGravity(Gravity.CENTER_VERTICAL);actionScroll.addView(logActions);add(logHeader,actionScroll,4);
+        MaterialButton brief=action("复制摘要",true);logActions.addView(brief);
+        MaterialButton copy=action("复制完整",true);logActions.addView(copy);
+        MaterialButton export=action("导出 .log",false);logActions.addView(export);export.setOnClickListener(v->exportLog());
         EditText search=field(logs,"搜索日志（最近缓冲区）",android.text.InputType.TYPE_CLASS_TEXT);
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -351,19 +415,20 @@ public class MainActivity extends AppCompatActivity {
             public void afterTextChanged(android.text.Editable e){}
         });
         LinearLayout logBody=new LinearLayout(this);logBody.setOrientation(LinearLayout.HORIZONTAL);logs.addView(logBody,new LinearLayout.LayoutParams(-1,0,1));
-        logScroll=new ScrollView(this);logScroll.setFillViewport(true);logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
-        LinearLayout logTools=vertical(0);add(logTools,heading("诊断过滤"),0);
+        logScroll=new ScrollView(this);logScroll.setFillViewport(true);logScroll.setBackground(panel(0xff101720,16));logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
+        LinearLayout logTools=vertical(14);logTools.setBackground(panel(0xff1a2330,16));add(logTools,heading("会话诊断"),0);
+        logSummary=muted("暂无会话数据",13);add(logTools,logSummary,12);add(logTools,muted("日志过滤",12),16);
         String[] modes={"精简","完整缓冲","摘要","警告 / 错误"};
-        for(int i=0;i<modes.length;i++){final int mode=i;MaterialButton filter=action(modes[i],true);add(logTools,filter,4);filter.setOnClickListener(v->{logMode=mode;refreshLog(true);});}
+        for(int i=0;i<modes.length;i++){final int mode=i;MaterialButton filter=action(modes[i],true);filter.setTag(mode);filter.setCheckable(true);logFilters.add(filter);add(logTools,filter,4);filter.setOnClickListener(v->selectLogMode(mode));}
         add(logTools,text("过滤仅改变屏幕内容；复制完整和导出不受影响。",12),12);
         LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(200),-1);toolsP.setMarginStart(dp(16));logBody.addView(logTools,toolsP);
         HorizontalScrollView logFilterBar=new HorizontalScrollView(this);LinearLayout compactFilters=new LinearLayout(this);logFilterBar.addView(compactFilters);
-        for(int i=0;i<modes.length;i++){final int mode=i;MaterialButton filter=action(modes[i],true);compactFilters.addView(filter);filter.setOnClickListener(v->{logMode=mode;refreshLog(true);});}
+        for(int i=0;i<modes.length;i++){final int mode=i;MaterialButton filter=action(modes[i],true);filter.setTag(mode);filter.setCheckable(true);logFilters.add(filter);compactFilters.addView(filter);filter.setOnClickListener(v->selectLogMode(mode));}
         logs.addView(logFilterBar,logs.indexOfChild(logBody),new LinearLayout.LayoutParams(-1,-2));
-        log=text("",12);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setPadding(dp(8),dp(12),dp(8),dp(12));logScroll.addView(log);
+        log=text("暂无运行日志",13);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(3),1f);log.setPadding(dp(14),dp(14),dp(14),dp(14));logScroll.addView(log);selectLogMode(0);
         brief.setOnClickListener(v->{StringBuilder summaryText=new StringBuilder();synchronized(logLock){summaryText.append(summaryTail);}ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("Andromining summary",summaryText.toString()));Toast.makeText(this,"摘要已复制",Toast.LENGTH_SHORT).show();});
         copy.setOnClickListener(v->copyFullLog());
-        com.google.android.material.materialswitch.MaterialSwitch follow=new com.google.android.material.materialswitch.MaterialSwitch(this);follow.setText("自动滚动");follow.setChecked(true);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;if(checked)refreshLog(true);});add(logs,follow,8);
+        com.google.android.material.materialswitch.MaterialSwitch follow=new com.google.android.material.materialswitch.MaterialSwitch(this);follow.setText("自动滚动");follow.setChecked(true);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;if(checked)refreshLog(true);});logActions.addView(follow);
         navigation=new BottomNavigationView(this);
         navigation.getMenu().add(0,1,0,"概览").setIcon(R.drawable.ic_dashboard);
         navigation.getMenu().add(0,2,1,"配置").setIcon(R.drawable.ic_settings);
@@ -379,6 +444,9 @@ public class MainActivity extends AppCompatActivity {
             if(id==3)refreshLog(true);return true;
         };
         navigation.setOnItemSelectedListener(listener);rail.setOnItemSelectedListener(listener);
+        ColorStateList navColors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffaab8ca});
+        navigation.setItemIconTintList(navColors);navigation.setItemTextColor(navColors);rail.setItemIconTintList(navColors);rail.setItemTextColor(navColors);
+        navigation.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff284b46));rail.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff284b46));
         final int[] previousWidth={-1};
         root.addOnLayoutChangeListener((v,l,t,r,bot,ol,ot,orr,ob)->{
             int width=r-l-root.getPaddingLeft()-root.getPaddingRight();
@@ -389,7 +457,7 @@ public class MainActivity extends AppCompatActivity {
             int pad=dp(expanded?24:16);home.setPadding(pad,pad,pad,dp(104));settings.setPadding(pad,pad,pad,pad);logs.setPadding(pad,pad,pad,pad);
             fabP.setMarginEnd(pad);fabP.bottomMargin=pad;miningFab.setLayoutParams(fabP);
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);logFilterBar.setVisibility(expanded?View.GONE:View.VISIBLE);
-            chart.getLayoutParams().height=dp(expanded?260:200);chart.requestLayout();
+            chart.getLayoutParams().height=dp(expanded?220:180);chart.requestLayout();
         });
         // Consume insets at the root so Material children do not add them again.
         // The toolbar and scrollable form remain visible; only the navigation is
@@ -482,7 +550,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview1 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview2 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -576,7 +644,7 @@ public class MainActivity extends AppCompatActivity {
                 StringBuilder filtered=new StringBuilder();
                 for(String line:display.split("\\n")){
                     String low=line.toLowerCase(Locale.ROOT);
-                    boolean issue=low.contains("warn")||low.contains("error")||low.contains("fail")||low.contains("watchdog")||line.contains("失败")||line.contains("过热");
+                    boolean issue=isIssue(line);
                     if((logMode!=3||issue)&&(logQuery.isEmpty()||low.contains(logQuery)))filtered.append(line).append('\n');
                 }display=filtered.toString();
             }
@@ -590,14 +658,15 @@ public class MainActivity extends AppCompatActivity {
     }
     private void resetLog(){
         synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";++logRevision;shownRevision=-1;}
-        log.setText("");
+        log.setText("");resetMetrics();lastOverviewRevision=-1;
     }
     private void showPayload(){
         PayloadStore.Payload p=chosen;
         String message=p==null?"未选择载荷":p.title()+" · "+p.unit;
         if(p!=null){String error=p.compatibility();if(error!=null)message+="\n"+error;getPreferences(0).edit().putString("payload",p.dir.getName()).apply();}
         else getPreferences(0).edit().remove("payload").apply();
-        payloadLabel.setText(message);engine.setText(message);rate.setText("— "+unit());chart.reset();
+        payloadLabel.setText(p==null?"未选择载荷":p.title()+"\n"+p.m.optString("abi","—")+" · "+p.m.optString("dsp_arch",p.backend)+"\n"+(p.compatibility()==null?"设备兼容 · 启动时校验完整性":p.compatibility()));
+        engine.setText(message);rate.setText("— "+unit());chart.reset();resetMetrics();refreshOverview();
     }
     private String unit(){PayloadStore.Payload p=chosen;return p==null?"":p.unit;}
     private void setExtremeChecked(boolean value){
@@ -708,7 +777,7 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview1 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview2 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         resetLog();chart.reset();rate.setText("— "+unit());details.setText("等待统计数据");
         runExtreme=extremeMode;extremeToken="";
@@ -805,15 +874,15 @@ public class MainActivity extends AppCompatActivity {
             double live=rates.optDouble(0,0);
             String d="60 秒均值："+fmt(rates.optDouble(1,0))+"  ·  接受 / 拒绝："+shares.optLong("accepted")+" / "+shares.optLong("rejected");
             String status=(j.optBoolean("pool_connected")?"矿池已连接":"矿池未连接 / 重连中")+" · "+j.optString("backend","cpu");
-            ui.post(() -> { if(run==generation && running && epoch==attemptId){state.setText(status);if(!nativeRateExpected){rate.setText(fmt(live));chart.add(live,android.os.SystemClock.elapsedRealtime());}details.setText(nativeRateExpected?(nativeRateSpan>0?String.format(Locale.US,"RPC采样 %.0f ms · ",nativeRateSpan):"等待有效RPC样本 · ")+(nativeRateGapMs>0?String.format(Locale.US,"UI接收 %.0f ms · ",nativeRateGapMs):"")+d:d);} });
+            ui.post(() -> { if(run==generation && running && epoch==attemptId){state.setText(status);poolConnected=j.optBoolean("pool_connected");avgMetric.setText(fmt(rates.optDouble(1,0)));sharesMetric.setText(shares.optLong("accepted")+" / "+shares.optLong("rejected"));if(!nativeRateExpected){rate.setText(fmt(live));recordLive(live);chart.add(live,android.os.SystemClock.elapsedRealtime());}refreshOverview();details.setText(nativeRateExpected?(nativeRateSpan>0?String.format(Locale.US,"RPC采样 %.0f ms · ",nativeRateSpan):"等待有效RPC样本 · ")+(nativeRateGapMs>0?String.format(Locale.US,"UI接收 %.0f ms · ",nativeRateGapMs):"")+d:d);} });
         } catch(Exception e){ ui.post(() -> { if(run==generation && running && epoch==attemptId && !backend.isEmpty()) state.setText("启动 "+backend+" / 等待本地统计 API"); }); }
     }
     private synchronized void halt(String reason) {
         synchronized(logLock){if(running)writeLogEvent(logSession,"[APP] STOP "+reason);}
         if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
-        ++generation; ++attemptId; running=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
+        ++generation; ++attemptId; running=false; poolConnected=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
         Process p=process; process=null; if(p!=null)p.destroyForcibly();
-        state.setText(reason); if(!diagnostic)rate.setText("— "+unit()); syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        chart.freeze();state.setText(reason); if(!diagnostic)rate.setText("— "+unit()); syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     // Window-local only: prevent automatic screen timeout while the mining
     // activity is visible. Never wake the display or defeat manual locking.
