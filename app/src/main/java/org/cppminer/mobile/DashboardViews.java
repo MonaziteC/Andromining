@@ -1,0 +1,112 @@
+package org.cppminer.mobile;
+
+import android.content.Context;
+import android.graphics.*;
+import android.view.View;
+import android.widget.*;
+import android.graphics.drawable.GradientDrawable;
+import com.google.android.material.color.MaterialColors;
+import java.util.Locale;
+
+final class DashboardViews {
+    private static int dp(Context c,float x){return Math.round(x*c.getResources().getDisplayMetrics().density);}
+    private static int color(View v,int attr,int fallback){return MaterialColors.getColor(v,attr,fallback);}
+    static final class RateChart extends View {
+        private final double[] data=new double[256];
+        private final long[] times=new long[data.length];
+        private boolean nativeMode=false;
+        private int size=0,head=0;
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path line=new Path(),area=new Path();
+        RateChart(Context c){super(c);setNativeMode(false);}
+        void setNativeMode(boolean mode){nativeMode=mode;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
+        void reset(){size=head=0;invalidate();}
+        void add(double x,long at){if(!Double.isFinite(x)||x<0||at<=0)return;
+            if(size>0&&at<=times[(head+data.length-1)%data.length])return;
+            data[head]=x;times[head]=at;head=(head+1)%data.length;size=Math.min(size+1,data.length);invalidate();}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            float left=dp(getContext(),4),right=getWidth()-dp(getContext(),45),top=dp(getContext(),24),bottom=getHeight()-dp(getContext(),23);
+            if(right<=left||bottom<=top)return;
+            int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
+            p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
+            c.drawText(nativeMode?"最近 60 秒 · RPC真实采样（约0.5s）":"最近 60 秒 · API统计窗口",left,dp(getContext(),13),p);
+            long now=android.os.SystemClock.elapsedRealtime();
+            while(size>0&&times[(head-size+data.length)%data.length]<now-60000)size--;
+            double max=0;for(int i=0;i<size;i++)max=Math.max(max,data[(head-size+i+data.length)%data.length]);
+            double unit=max>=1e12?1e12:max>=1e9?1e9:max>=1e6?1e6:1;
+            String suffix=unit==1e12?"T":unit==1e9?"G":unit==1e6?"M":"";
+            double ymax=max>0?Math.ceil(max/unit*1.10*2)/2*unit:1e12;
+            if(max==0){unit=1e12;suffix="T";}
+            for(int i=0;i<=3;i++){
+                float y=bottom-(bottom-top)*i/3f;
+                p.setColor(ink);p.setAlpha(35);p.setStrokeWidth(dp(getContext(),1));c.drawLine(left,y,right,y,p);
+                p.setAlpha(180);c.drawText(String.format(Locale.US,"%.1f%s",ymax/unit*i/3,suffix),right+dp(getContext(),4),y+dp(getContext(),3),p);
+            }
+            if(size>0){
+                line.reset();long last=0;int count=0;
+                for(int i=0;i<size;i++){
+                    int k=(head-size+i+data.length)%data.length;
+                    float x=right-(right-left)*Math.max(0,now-times[k])/60000f;
+                    float y=bottom-(bottom-top)*(float)(data[k]/ymax);
+                    if(count==0||times[k]-last>1800)line.moveTo(x,y);else line.lineTo(x,y);
+                    last=times[k];count++;
+                }
+                p.setColor(accent);p.setAlpha(255);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(getContext(),2));p.setStrokeJoin(Paint.Join.ROUND);c.drawPath(line,p);p.setStyle(Paint.Style.FILL);
+                for(int i=0;i<size;i++){
+                    int k=(head-size+i+data.length)%data.length;
+                    if(i==0||times[k]-times[(k+data.length-1)%data.length]>1800)c.drawCircle(right-(right-left)*Math.max(0,now-times[k])/60000f,bottom-(bottom-top)*(float)(data[k]/ymax),dp(getContext(),2),p);
+                }
+            }
+            p.setColor(ink);p.setAlpha(160);c.drawText("-60s",left,getHeight()-dp(getContext(),5),p);c.drawText("现在",right-dp(getContext(),24),getHeight()-dp(getContext(),5),p);p.setAlpha(255);
+        }
+    }
+    static final class SensorGrid extends LinearLayout {
+        private final Tile[] tiles=new Tile[10];
+        private final TextView status;
+        SensorGrid(Context c){super(c);setOrientation(VERTICAL);
+            String[] names={"HVX","HMX","CPU","GPU","电池","NPU","SoC","外壳","电池净功率","内存"};
+            for(int r=0;r<5;r++){
+                LinearLayout row=new LinearLayout(c);row.setOrientation(HORIZONTAL);
+                for(int k=0;k<2;k++){
+                    int i=r*2+k;tiles[i]=new Tile(c,names[i]);LayoutParams lp=new LayoutParams(0,-2,1);
+                    if(k==1)lp.leftMargin=dp(c,8);row.addView(tiles[i],lp);
+                }
+                LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,7);addView(row,lp);
+            }
+            status=new TextView(c);status.setTextSize(11);status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
+            LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,10);addView(status,lp);
+        }
+        void update(ThermalMonitor.Sample s){
+            double[] t={s.hvx.value,s.hmx.value,s.cpu.value,s.gpu.value,s.battery,s.nsp.value,s.soc.value,s.skin.value};
+            for(int i=0;i<t.length;i++)tiles[i].set(t[i],"°C",i==4?45:100,i==4?40:85,i==4?45:95);
+            tiles[8].set(Double.isFinite(s.power)?Math.abs(s.power):Double.NaN,"W",15,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY);
+            tiles[9].set(s.memUse,"%",100,80,95);
+            String[] thermal={"正常","轻度","中度","严重","临界","紧急","关机"};
+            String th=s.thermal>=0&&s.thermal<thermal.length?thermal[s.thermal]:"未知";
+            status.setText("系统热状态："+th+"  ·  "+s.readable+" 个温区  ·  "+(s.powerKind.equals("charging")?"充电":s.powerKind.equals("discharging")?"放电":"电池")+"  "+(s.powerSource.equals("bm_ma_assumed")?"净功率未校准":"净功率估算")+"  ·  CPU "+(Double.isFinite(s.cpuUse)?String.format(Locale.US,"%.0f%%",s.cpuUse):"N/A"));
+        }
+    }
+    private static final class Tile extends LinearLayout {
+        private final TextView value;
+        private final Meter meter;
+        Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,12),dp(c,9),dp(c,12),dp(c,9));
+            GradientDrawable bg=new GradientDrawable();bg.setColor(color(this,com.google.android.material.R.attr.colorSurfaceContainerHighest,0xff263344));bg.setCornerRadius(dp(c,14));setBackground(bg);
+            TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
+            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(null,Typeface.BOLD);addView(value);
+            meter=new Meter(c);LayoutParams lp=new LayoutParams(-1,dp(c,4));lp.topMargin=dp(c,5);addView(meter,lp);
+        }
+        void set(double v,String unit,double max,double warn,double hot){
+            int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
+            int tone=v>=hot?0xffef7878:v>=warn?0xffdca858:accent;
+            value.setText(Double.isFinite(v)?String.format(Locale.US,"%.1f %s",v,unit):"—");
+            value.setTextColor(Double.isFinite(v)&&v>=warn?tone:ink);meter.set(Double.isFinite(v)?Math.max(0,Math.min(1,v/max)):0,tone);
+        }
+    }
+    private static final class Meter extends View {
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float fraction;int tint;
+        Meter(Context c){super(c);}
+        void set(double f,int c){fraction=(float)f;tint=c;invalidate();}
+        @Override protected void onDraw(Canvas c){float h=getHeight(),w=getWidth();p.setColor(tint);p.setAlpha(35);c.drawRoundRect(0,0,w,h,h/2,h/2,p);p.setAlpha(255);if(fraction>0)c.drawRoundRect(0,0,w*fraction,h,h/2,h/2,p);}
+    }
+}

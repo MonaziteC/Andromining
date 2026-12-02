@@ -1,0 +1,749 @@
+package org.cppminer.mobile;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.graphics.Insets;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.textfield.TextInputLayout;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import com.google.android.material.color.MaterialColors;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.os.Bundle;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.ServiceConnection;
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.IBinder;
+import android.os.Messenger;
+import android.os.Message;
+import android.os.RemoteException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import android.os.BatteryManager;
+import android.graphics.Typeface;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.*;
+import org.json.JSONObject;
+import org.json.JSONArray;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class MainActivity extends AppCompatActivity {
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private EditText pool, wallet;
+    private TextView state, rate, details, hardware, log;
+    private DashboardViews.RateChart chart;
+    private DashboardViews.SensorGrid sensors;
+    private ThermalMonitor thermalMonitor;
+    private Button start, stop;
+    private TextView payloadLabel,engine;
+    private Button importPayload,selectPayload;
+    private com.google.android.material.materialswitch.MaterialSwitch extremeSwitch;
+    private boolean extremeMode=false,changingExtreme=false;
+    private volatile boolean runExtreme=false;
+    private volatile String extremeToken="";
+    private volatile PayloadStore.Payload chosen;
+    private final AtomicBoolean engineBusy=new AtomicBoolean(false),importBusy=new AtomicBoolean(false);
+    private static final int IMPORT_PAYLOAD_REQUEST=6001;
+    
+    private ScrollView logScroll;
+    private boolean followLog=true;
+    private final Object logLock=new Object();
+    private volatile File logSession;
+    private File pendingExportSession;
+    private static final int EXPORT_LOG_REQUEST=5200;
+    private final AtomicBoolean exportBusy=new AtomicBoolean(false);
+    private final StringBuilder logTail=new StringBuilder(), summaryTail=new StringBuilder(), displayTail=new StringBuilder();
+    private static final int LOG_LIMIT=262144, SUMMARY_LIMIT=131072, DISPLAY_LIMIT=16384;
+    private long logRevision=0, shownRevision=-1;
+    private String lastBench="";
+    private final AtomicBoolean statsBusy=new AtomicBoolean(false);
+    private volatile boolean nativeRateExpected=false;
+    private long rateEpoch=-1,rateSeq=0,rateOffsetMs=0,lastRateReceived=0;
+    private double nativeRateSpan=0,nativeRateGapMs=0;
+    private void acceptRate(int run,long epoch,String message){
+        RateSample sample=RateSample.parse(message);
+        if(sample==null)return;
+        try{
+            final long seq=sample.seq,end=sample.endUs/1000L;
+            final double interval=sample.intervalMs,live=sample.macPerSecond;
+            final long received=android.os.SystemClock.elapsedRealtime();
+            ui.post(()->{
+                if(!current(run)||epoch!=attemptId||!nativeRateExpected||!monitorVisible)return;
+                if(rateEpoch!=epoch){rateEpoch=epoch;rateSeq=0;rateOffsetMs=received-end;chart.reset();}
+                if(seq<=rateSeq)return;
+                nativeRateGapMs=lastRateReceived==0?0:received-lastRateReceived;
+                rateSeq=seq;nativeRateSpan=interval;lastRateReceived=received;
+                chart.add(live,Math.min(received,rateOffsetMs+end));
+                rate.setText(fmt(live));
+            });
+        }catch(RuntimeException ignored){}
+    }
+    private final AtomicBoolean monitorBusy=new AtomicBoolean(false);
+    private boolean monitorVisible=false;
+    private int monitorEpoch=0;
+    private long lastSensorLog=0;
+    private final Runnable monitorTick=new Runnable(){
+        @Override public void run(){
+            if(!monitorVisible)return;
+            final int epoch=monitorEpoch;
+            if(monitorBusy.compareAndSet(false,true)){
+                new Thread(()->{
+                    try{
+                        ThermalMonitor.Sample sample=thermalMonitor.sample();
+                        ui.post(()->{
+                            if(!monitorVisible||epoch!=monitorEpoch)return;
+                            sensors.update(sample);
+                            if(!running&&!diagnostic)details.setText("60 秒均值：—  ·  接受 / 拒绝：—");
+                            if(sample.time-lastSensorLog>=2000){
+                                lastSensorLog=sample.time;
+                                synchronized(logLock){
+                                    String line=sample.logLine()+" mining="+(running?1:0);
+                                    if(running&&!runExtreme)writeLogEvent(logSession,line);
+                                    addBounded(logTail,line,LOG_LIMIT);
+                                    addBounded(summaryTail,line,SUMMARY_LIMIT);
+                                    ++logRevision;
+                                }
+                                if(!running)refreshLog(false);
+                            }
+                        });
+                    }finally{monitorBusy.set(false);}
+                },"device-monitor").start();
+            }
+            ui.postDelayed(this,1000);
+        }
+    };
+    private final Runnable logRefresh=new Runnable(){
+        @Override public void run(){
+            refreshLog(false);
+            if(running)ui.postDelayed(this,250);
+        }
+    };
+    private boolean diagnostic=false;
+    private BottomNavigationView navigation;
+
+    private volatile String backend = "";
+    private volatile long attemptId = 0;
+    private volatile Process process;
+    private volatile int generation = 0;
+    private volatile int port;
+    private volatile boolean running = false;
+    private int threads;
+    private final Runnable ticker = new Runnable() {
+        public void run() {
+            if (!running) return;
+            PowerManager pm = getSystemService(PowerManager.class);
+            Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            int temp = b == null ? -1 : b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+            if ((Build.VERSION.SDK_INT >= 29 && pm != null && pm.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE) || temp >= 450) {
+                halt("过热保护：已停止"); return;
+            }
+            if(nativeRateExpected){
+                chart.invalidate();
+                if(lastRateReceived==0||android.os.SystemClock.elapsedRealtime()-lastRateReceived>Math.max(1600,2.5*nativeRateSpan))rate.setText("— "+unit());
+            }
+            if(backend.isEmpty()) details.setText("检测硬件 · 电池温度："+(temp<0?"—":String.format(Locale.US,"%.1f °C",temp/10.0)));
+            final int run = generation;
+            final int apiPort = port;
+            if(!diagnostic && statsBusy.compareAndSet(false,true))
+                new Thread(() -> {
+                    try{
+                        poll(run,apiPort,temp);
+                    }finally{statsBusy.set(false);}
+                }, "miner-stats").start();
+            ui.postDelayed(this, 500);
+        }
+    };
+    private int dp(int n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
+    private TextView text(String s, int size) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(MaterialColors.getColor(t,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee)); return t; }
+    private void add(LinearLayout l, View v, int top) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(top); l.addView(v,p); }
+    private LinearLayout vertical(int padding) {
+        LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(padding),dp(padding),dp(padding),dp(padding));return l;
+    }
+    private TextView heading(String label) {
+        TextView t=text(label,18);t.setTypeface(null,Typeface.BOLD);return t;
+    }
+    private LinearLayout card(LinearLayout page,int top) {
+        MaterialCardView c=new MaterialCardView(this);c.setRadius(dp(24));c.setCardElevation(0);
+        c.setCardBackgroundColor(MaterialColors.getColor(c,com.google.android.material.R.attr.colorSurfaceContainer,0xff202c3e));
+        c.setStrokeWidth(0);LinearLayout content=vertical(20);c.addView(content);add(page,c,top);return content;
+    }
+    private MaterialButton action(String label,boolean outlined) {
+        MaterialButton b=new MaterialButton(this,null,outlined?com.google.android.material.R.attr.materialButtonOutlinedStyle:com.google.android.material.R.attr.materialButtonStyle);
+        b.setText(label);b.setMinHeight(dp(48));return b;
+    }
+    private EditText field(LinearLayout l,String label,int type) {
+        TextInputLayout box=new TextInputLayout(this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
+        box.setHint(label);TextInputEditText e=new TextInputEditText(box.getContext());e.setSingleLine(true);e.setInputType(type);
+        box.addView(e,new LinearLayout.LayoutParams(-1,-2));add(l,box,12);return e;
+    }
+    private void hideEditorKeyboard(){
+        View focused=getCurrentFocus();
+        if(focused!=null){
+            InputMethodManager imm=(InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE);
+            if(imm!=null)imm.hideSoftInputFromWindow(focused.getWindowToken(),0);
+            focused.clearFocus();
+        }
+    }
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b);
+        thermalMonitor=new ThermalMonitor(this);
+        // One explicit edge-to-edge owner; avoid decor fitting and root padding both
+        // subtracting the IME height on Android 15/16 and vendor builds.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        LinearLayout root=vertical(0);
+        root.setFocusableInTouchMode(true);
+        root.setBackgroundColor(MaterialColors.getColor(root,com.google.android.material.R.attr.colorSurface,0xff101824));setContentView(root);
+        MaterialToolbar toolbar=new MaterialToolbar(this);toolbar.setTitle("Andromining");toolbar.setSubtitle("Universal  /  1.0.4");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(72)));
+        FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout home=vertical(20),settings=vertical(20),logs=vertical(16);
+        ScrollView dashboard=new ScrollView(this),config=new ScrollView(this);dashboard.setFillViewport(true);config.setFillViewport(true);config.setClipToPadding(false);
+        dashboard.addView(home);config.addView(settings);frame.addView(dashboard,new FrameLayout.LayoutParams(-1,-1));frame.addView(config,new FrameLayout.LayoutParams(-1,-1));frame.addView(logs,new FrameLayout.LayoutParams(-1,-1));
+        threads=Math.max(1,Runtime.getRuntime().availableProcessors()/2);
+        String soc=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL:Build.HARDWARE;
+        LinearLayout hero=card(home,4);
+        add(hero,text("实际挖矿吞吐（10 秒）",14),0);
+        rate=text("—",38);rate.setTypeface(null,Typeface.BOLD);add(hero,rate,8);
+        state=text("未运行",15);add(hero,state,8);
+        chart=new DashboardViews.RateChart(this);hero.addView(chart,new LinearLayout.LayoutParams(-1,dp(164)));
+        details=text("60 秒均值：—  ·  接受 / 拒绝：—",13);add(hero,details,8);
+        LinearLayout buttons=new LinearLayout(this);buttons.setOrientation(LinearLayout.HORIZONTAL);
+        start=action("开始挖矿",false);stop=action("停止",true);stop.setEnabled(false);
+        buttons.addView(start,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams stopP=new LinearLayout.LayoutParams(0,-2,1);stopP.leftMargin=dp(8);buttons.addView(stop,stopP);add(home,buttons,16);
+        LinearLayout dev=card(home,16);add(dev,heading("设备监测"),0);
+        hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
+        sensors=new DashboardViews.SensorGrid(this);add(dev,sensors,12);
+        engine=text("",13);add(dev,engine,8);
+        add(settings,heading("计算配置"),0);LinearLayout form=card(settings,12);
+        pool=field(form,"矿池",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        wallet=field(form,"钱包 / 收款地址",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        pool.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        wallet.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        pool.setOnEditorActionListener((v,id,event)->{
+            if(id==EditorInfo.IME_ACTION_NEXT){wallet.requestFocus();return true;}
+            return false;
+        });
+        wallet.setOnEditorActionListener((v,id,event)->{
+            if(id==EditorInfo.IME_ACTION_DONE){hideEditorKeyboard();root.requestFocus();return true;}
+            return false;
+        });
+        pool.setText(getPreferences(0).getString("pool",""));
+        wallet.setText(getPreferences(0).getString("wallet",""));
+        payloadLabel=text("未选择载荷",14);add(form,payloadLabel,12);
+        importPayload=action("从存储导入 .amp",true);add(form,importPayload,8);
+        selectPayload=action("选择 / 管理载荷",true);add(form,selectPayload,8);
+        importPayload.setOnClickListener(v->{
+            if(managementBlocked())return;
+            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("仅导入可信载荷")
+              .setMessage("载荷包含原生可执行代码，当前开发版只校验文件 SHA-256，不验证发布者签名。请仅使用你信任的 GitHub 构建。")
+              .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,w)->{
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,IMPORT_PAYLOAD_REQUEST);
+              }).show();
+        });
+        selectPayload.setOnClickListener(v->choosePayload());
+        extremeSwitch=new com.google.android.material.materialswitch.MaterialSwitch(this);
+        extremeSwitch.setText("极限模式 · 熄屏 / 后台持续挖矿");add(form,extremeSwitch,16);
+        add(form,text("挖矿界面自动常亮；手动锁屏、离开界面或划掉任务仍可运行。通知栏和应用内均可停止。",12),4);
+        extremeSwitch.setOnCheckedChangeListener((v,checked)->{
+            if(changingExtreme)return;
+            if(running||engineBusy.get()||ExtremeSession.read(this)!=null){setExtremeChecked(runExtreme);return;}
+            if(!checked){extremeMode=false;return;}
+            setExtremeChecked(false);
+            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("极限模式：高温与设备损耗警告")
+                .setMessage("持续满负荷挖矿可能产生高温、增加电池老化和硬件损耗，极端情况下可能损坏设备。请做好主动散热，避免在密闭空间、被褥上或无人看管时运行。离开界面和熄屏不会自动停止；请使用通知栏或应用内的停止按钮。系统温控、电池过热保护仍然有效，但无法保证设备不会受损。")
+                .setNegativeButton("取消",null).setPositiveButton("我已了解风险，开启",(dd,ww)->{
+                    extremeMode=true;setExtremeChecked(true);
+                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7502);
+                }).show();
+        });
+        MaterialButton save=action("保存配置",false);add(form,save,16);save.setOnClickListener(v->{getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();hideEditorKeyboard();root.requestFocus();navigation.setSelectedItemId(1);});
+        try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
+        showPayload();
+
+        LinearLayout logHeader=new LinearLayout(this);logHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView logTitle=heading("运行日志");logHeader.addView(logTitle,new LinearLayout.LayoutParams(0,-2,1));
+        MaterialButton brief=action("复制摘要",false);logHeader.addView(brief);
+        MaterialButton copy=action("复制完整",true);logHeader.addView(copy);add(logs,logHeader,0);
+        MaterialButton export=action("导出完整 .log",true);add(logs,export,8);export.setOnClickListener(v->exportLog());
+        logScroll=new ScrollView(this);logScroll.setFillViewport(true);logs.addView(logScroll,new LinearLayout.LayoutParams(-1,0,1));
+        log=text("",12);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setPadding(dp(8),dp(12),dp(8),dp(12));logScroll.addView(log);
+        brief.setOnClickListener(v->{StringBuilder summaryText=new StringBuilder();synchronized(logLock){summaryText.append(summaryTail);}ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("Andromining summary",summaryText.toString()));Toast.makeText(this,"摘要已复制",Toast.LENGTH_SHORT).show();});
+        copy.setOnClickListener(v->copyFullLog());
+        com.google.android.material.materialswitch.MaterialSwitch follow=new com.google.android.material.materialswitch.MaterialSwitch(this);follow.setText("自动滚动");follow.setChecked(true);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;if(checked)refreshLog(true);});add(logs,follow,8);
+        navigation=new BottomNavigationView(this);
+        navigation.getMenu().add(0,1,0,"概览").setIcon(R.drawable.ic_dashboard);
+        navigation.getMenu().add(0,2,1,"配置").setIcon(R.drawable.ic_settings);
+        navigation.getMenu().add(0,3,2,"日志").setIcon(R.drawable.ic_log);
+        root.addView(navigation,new LinearLayout.LayoutParams(-1,-2));config.setVisibility(View.GONE);logs.setVisibility(View.GONE);
+        navigation.setOnItemSelectedListener(item->{int id=item.getItemId();if(id!=2){hideEditorKeyboard();root.requestFocus();}dashboard.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);logs.setVisibility(id==3?View.VISIBLE:View.GONE);if(id==3)refreshLog(true);return true;});
+        // Consume insets at the root so Material children do not add them again.
+        // The toolbar and scrollable form remain visible; only the navigation is
+        // temporarily removed while an editor owns the IME.
+        ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
+            Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            Insets ime=insets.getInsets(WindowInsetsCompat.Type.ime());
+            boolean editing=insets.isVisible(WindowInsetsCompat.Type.ime());
+            int bottom=Math.max(bars.bottom,ime.bottom);
+            v.setPadding(Math.max(bars.left,ime.left),bars.top,Math.max(bars.right,ime.right),bottom);
+            navigation.setVisibility(editing?View.GONE:View.VISIBLE);
+            if(editing&&config.getVisibility()==View.VISIBLE){
+                config.post(()->{
+                    View focused=getCurrentFocus();
+                    if(focused==pool||focused==wallet){
+                        android.graphics.Rect r=new android.graphics.Rect();
+                        focused.getDrawingRect(r);
+                        focused.requestRectangleOnScreen(r,false);
+                    }
+                });
+            }
+            return WindowInsetsCompat.CONSUMED;
+        });
+        root.requestFocus();
+        ViewCompat.requestApplyInsets(root);
+        start.setOnClickListener(v->begin());stop.setOnClickListener(v->halt("手动停止"));
+        restoreExtreme();
+    }
+    private final Pattern benchRate=Pattern.compile("([0-9]+(?:\\.[0-9]+)?) GMAC/s");
+    private static boolean isSummary(String s){
+        return s.startsWith("[SUMMARY]")||s.contains("bounded Pearl GEMM")||s.contains("引擎退出")||s.contains("WATCHDOG");
+    }
+    private static void addBounded(StringBuilder b,String s,int max){
+        if(s.length()>=max){b.setLength(0);b.append(s,s.length()-max+1,s.length()).append('\n');return;}
+        b.append(s).append('\n');
+        if(b.length()>max){
+            int cut=b.indexOf("\n",Math.min(b.length()-1,b.length()-max+max/8));
+            b.delete(0,cut>=0?cut+1:b.length()-max);
+        }
+    }
+    private static String compactLine(String s){
+        if(s.startsWith("[JNI]")||s.startsWith("[PAYLOAD]")||s.startsWith("[DSP]")||s.startsWith("[ENGINE]"))return s;
+        if(s.startsWith("[SUMMARY] SENSOR")||s.startsWith("[SUMMARY] DSP")||s.startsWith("[SUMMARY] RPC")||s.startsWith("[SUMMARY] TRANSPORT")||s.startsWith("[SUMMARY] BASE")||s.startsWith("[SUMMARY] COMPOUND"))return null;
+        if(s.startsWith("[SUMMARY] LIVE_COMPOUND")){
+            Matcher m=Pattern.compile("(?:^| )GMAC/s=([0-9.]+)").matcher(s);
+            return m.find()?String.format(Locale.US,"吞吐  %.3f TMAC/s",Double.parseDouble(m.group(1))/1000):null;
+        }
+        if(s.startsWith("[SUMMARY] FIXED")&&s.contains("_LIVE"))return null;
+        if(s.startsWith("[SUMMARY]")&&s.contains("_GATE")){
+            if(s.contains("THREAD")&&!s.contains("oracle=0"))return null;
+            if(s.contains("PASS")||s.contains("FAIL")||s.contains("FALLBACK"))return s.replace("[SUMMARY] ","").replaceAll(" mode=\\d+| uncached=\\d+| transport=\\d+| ring4=\\d+| compact=\\d+| fast=\\d+","");
+        }
+        if(s.startsWith("[SUMMARY] CORE")&&s.contains("_AB"))return null;
+        if(s.startsWith("[SUMMARY]")&&s.contains("SELECTED"))return s.replace("[SUMMARY] ","");
+        if(s.startsWith("[SUMMARY] POOL_SESSION_READY"))return "矿池已连接";
+        if(s.startsWith("[SUMMARY] DEV_FEE_DISABLED"))return "开发费 0%";
+        String lower=s.toLowerCase(Locale.ROOT);
+        if(lower.contains("accepted")||lower.contains("rejected")||lower.contains("fail")||lower.contains("error")||lower.contains("watchdog")||lower.contains("verified hit")||s.contains("退出")||s.contains("失败")||lower.contains("connected"))return s;
+        if(s.startsWith("[SUMMARY]"))return null;
+        return null;
+    }
+    private File createLogSession() throws IOException {
+        File root=new File(getFilesDir(),"logs");
+        if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create logs");
+        File marker=File.createTempFile("Andromining-"+System.currentTimeMillis()+"-",".session",root);
+        if(!marker.delete()||!marker.mkdir())throw new IOException("Cannot create log session");
+        return marker;
+    }
+    private File latestLogSession(){
+        File active=logSession;if(active!=null&&active.isDirectory())return active;
+        File[] dirs=new File(getFilesDir(),"logs").listFiles(File::isDirectory);
+        if(dirs==null||dirs.length==0)return null;
+        Arrays.sort(dirs,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        return dirs[0];
+    }
+    private void writeLogEvent(File session,String message){
+        if(session==null)return;
+        try(FileOutputStream out=new FileOutputStream(new File(session,"app.log"),true)){
+            out.write((message+" app_timestamp_ms="+System.currentTimeMillis()+"\n").getBytes(StandardCharsets.UTF_8));
+        }catch(IOException ex){android.util.Log.e("CPPminer","Persistent event log failed",ex);}
+    }
+    private void copyLogBytes(File file,OutputStream out,long limit)throws IOException{
+        if(!file.isFile())return;
+        try(InputStream in=new FileInputStream(file)){
+            byte[] buf=new byte[65536];int n;
+            while(limit>0&&(n=in.read(buf,0,(int)Math.min((long)buf.length,limit)))!=-1){out.write(buf,0,n);limit-=n;}
+        }
+    }
+    private void writeFullLog(File session,OutputStream out)throws IOException{
+        File engine=new File(session,"engine.log"),events=new File(session,"app.log");
+        long engineBytes=engine.length(),eventBytes;
+        synchronized(logLock){eventBytes=events.length();}
+        out.write(("[Andromining] 1.0.4 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        copyLogBytes(engine,out,engineBytes);
+        out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
+        copyLogBytes(events,out,eventBytes);
+        out.flush();
+    }
+    private void copyFullLog(){
+        File session=latestLogSession();
+        if(session==null){Toast.makeText(this,"暂无日志",Toast.LENGTH_SHORT).show();return;}
+        long bytes=new File(session,"engine.log").length()+new File(session,"app.log").length();
+        if(bytes>384*1024){Toast.makeText(this,"日志较长，请使用导出完整 .log",Toast.LENGTH_LONG).show();return;}
+        try(ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            writeFullLog(session,out);
+            if(out.size()>400*1024){Toast.makeText(this,"日志较长，请导出文件",Toast.LENGTH_LONG).show();return;}
+            ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            c.setPrimaryClip(ClipData.newPlainText("CPPminer full log",out.toString("UTF-8")));
+            Toast.makeText(this,"完整日志已复制",Toast.LENGTH_SHORT).show();
+        }catch(IOException|RuntimeException ex){Toast.makeText(this,"复制失败："+ex.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    private void exportLog(){
+        final File session=latestLogSession();
+        if(session==null){Toast.makeText(this,"暂无日志",Toast.LENGTH_SHORT).show();return;}
+        final String name=session.getName().replace(".session","")+".log";
+        if(Build.VERSION.SDK_INT>=29){
+            if(!exportBusy.compareAndSet(false,true))return;
+            new Thread(()->{
+                android.net.Uri uri=null;
+                try{
+                    android.content.ContentValues values=new android.content.ContentValues();
+                    values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME,name);
+                    values.put(android.provider.MediaStore.Downloads.MIME_TYPE,"text/plain");
+                    values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/Andromining");
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING,1);
+                    uri=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+                    if(uri==null)throw new IOException("Download insert failed");
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                        if(out==null)throw new IOException("Cannot open export");
+                        writeFullLog(session,out);
+                    }
+                    values.clear();values.put(android.provider.MediaStore.Downloads.IS_PENDING,0);
+                    getContentResolver().update(uri,values,null,null);
+                    ui.post(()->Toast.makeText(this,"已导出至 Download/Andromining/"+name,Toast.LENGTH_LONG).show());
+                }catch(Exception ex){
+                    if(uri!=null)try{getContentResolver().delete(uri,null,null);}catch(Exception ignored){}
+                    ui.post(()->Toast.makeText(this,"导出失败："+ex.getMessage(),Toast.LENGTH_LONG).show());
+                }finally{exportBusy.set(false);}
+            },"log-export").start();
+        }else{
+            if(running){Toast.makeText(this,"请停止后再导出",Toast.LENGTH_SHORT).show();return;}
+            pendingExportSession=session;
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/plain");i.putExtra(Intent.EXTRA_TITLE,name);
+            try{startActivityForResult(i,EXPORT_LOG_REQUEST);}catch(Exception ex){pendingExportSession=null;Toast.makeText(this,"导出失败："+ex.getMessage(),Toast.LENGTH_LONG).show();}
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==IMPORT_PAYLOAD_REQUEST){
+            if(result!=RESULT_OK||data==null||data.getData()==null||running||engineBusy.get()||!importBusy.compareAndSet(false,true))return;
+            final android.net.Uri uri=data.getData();
+            importPayload.setEnabled(false);start.setEnabled(false);selectPayload.setEnabled(false);
+            new Thread(()->{
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    if(in==null)throw new IOException("无法读取载荷");
+                    PayloadStore.Payload p=PayloadStore.install(this,in);
+                    ui.post(()->{chosen=p;showPayload();Toast.makeText(this,"已导入 "+p.title(),Toast.LENGTH_LONG).show();});
+                }catch(Exception ex){ui.post(()->Toast.makeText(this,"导入失败: "+ex.getMessage(),Toast.LENGTH_LONG).show());}
+                finally{importBusy.set(false);ui.post(()->{importPayload.setEnabled(true);selectPayload.setEnabled(true);start.setEnabled(true);});}
+            },"payload-import").start();return;
+        }
+        if(request!=EXPORT_LOG_REQUEST)return;
+        File session=pendingExportSession;pendingExportSession=null;
+        if(result!=RESULT_OK||data==null||data.getData()==null||session==null)return;
+        try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"w")){
+            if(out==null)throw new IOException("Cannot open export");writeFullLog(session,out);
+            Toast.makeText(this,"完整日志已导出",Toast.LENGTH_LONG).show();
+        }catch(IOException ex){Toast.makeText(this,"导出失败："+ex.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+
+    private void refreshLog(boolean force){
+        if(log==null)return;
+        String display=null,bench="";
+        synchronized(logLock){
+            if(logScroll.isShown()&&(force||followLog)&& (force||shownRevision!=logRevision)){
+                display=displayTail.toString();
+                shownRevision=logRevision;
+            }
+            if(!lastBench.isEmpty()){bench=lastBench;lastBench="";}
+        }
+        if(display!=null){
+            log.setText(display);
+            if(followLog)logScroll.post(()->{if(followLog&&logScroll.isShown())logScroll.fullScroll(View.FOCUS_DOWN);});
+        }
+        if(diagnostic&&!bench.isEmpty()){
+            Matcher m=benchRate.matcher(bench);
+            if(m.find()){rate.setText(m.group(1)+" GMAC/s");state.setText("正确性测试通过");details.setText(bench);}
+        }
+    }
+    private void resetLog(){
+        synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";++logRevision;shownRevision=-1;}
+        log.setText("");
+    }
+    private void showPayload(){
+        PayloadStore.Payload p=chosen;
+        String message=p==null?"未选择载荷":p.title()+" · "+p.unit;
+        if(p!=null){String error=p.compatibility();if(error!=null)message+="\n"+error;getPreferences(0).edit().putString("payload",p.dir.getName()).apply();}
+        else getPreferences(0).edit().remove("payload").apply();
+        payloadLabel.setText(message);engine.setText(message);rate.setText("— "+unit());chart.reset();
+    }
+    private String unit(){PayloadStore.Payload p=chosen;return p==null?"":p.unit;}
+    private void setExtremeChecked(boolean value){
+        changingExtreme=true;extremeSwitch.setChecked(value);changingExtreme=false;
+    }
+    private boolean managementBlocked(){
+        if(running||engineBusy.get()||importBusy.get()||ExtremeSession.read(this)!=null){
+            Toast.makeText(this,"请先停止挖矿或等待当前操作完成",Toast.LENGTH_SHORT).show();return true;
+        }
+        return false;
+    }
+    private void choosePayload(){
+        if(managementBlocked())return;
+        List<PayloadStore.Payload> items=PayloadStore.list(this);
+        String[] names=new String[items.size()];
+        for(int i=0;i<names.length;i++){PayloadStore.Payload x=items.get(i);names[i]=x.title()+(x.compatibility()==null?"":" · 不兼容");}
+        androidx.appcompat.app.AlertDialog.Builder b=new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("选择载荷")
+            .setNegativeButton("关闭",null).setNeutralButton("管理 / 删除",(dd,ww)->managePayloads());
+        if(items.isEmpty())b.setMessage("没有可用载荷；可在管理中删除损坏的载荷。");
+        else b.setItems(names,(dd,n)->{if(!managementBlocked()){chosen=items.get(n);showPayload();}});
+        b.show();
+    }
+    private void managePayloads(){
+        if(managementBlocked())return;
+        List<File> dirs=PayloadStore.installedDirs(this);
+        String[] names=new String[dirs.size()];
+        for(int i=0;i<names.length;i++){
+            File d=dirs.get(i);try{names[i]=new PayloadStore.Payload(d).title()+"\n"+d.getName();}
+            catch(Exception e){names[i]=d.getName()+" · 损坏载荷";}
+        }
+        androidx.appcompat.app.AlertDialog.Builder b=new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("删除已安装载荷")
+            .setNegativeButton("关闭",null).setNeutralButton("清理残留",(dd,ww)->{
+                if(managementBlocked())return;
+                try{PayloadStore.cleanTrash(this);Toast.makeText(this,"残留清理完成",Toast.LENGTH_SHORT).show();}
+                catch(IOException ex){Toast.makeText(this,ex.getMessage(),Toast.LENGTH_LONG).show();}
+                managePayloads();
+            });
+        if(dirs.isEmpty())b.setMessage("暂无已安装载荷");
+        else b.setItems(names,(dd,n)->new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("确认删除")
+            .setMessage("删除应用内部的 "+names[n]+"？原始 .amp 文件不会被删除。")
+            .setNegativeButton("取消",(x,y)->managePayloads()).setPositiveButton("删除",(x,y)->{
+                if(managementBlocked())return;
+                try{PayloadStore.deleteInstalled(this,dirs.get(n));Toast.makeText(this,"已删除",Toast.LENGTH_SHORT).show();}
+                catch(Exception ex){Toast.makeText(this,"删除结果："+ex.getMessage(),Toast.LENGTH_LONG).show();}
+                if(chosen!=null&&!chosen.dir.isDirectory())chosen=null;
+                showPayload();managePayloads();
+            }).show());
+        b.show();
+    }
+    private void restoreExtreme(){
+        if(running||engineBusy.get())return;
+        ExtremeSession s=ExtremeSession.read(this);if(s==null)return;
+        try{
+            PayloadStore.Payload p=new PayloadStore.Payload(s.payloadDir(this));
+            File session=s.logDir(this);
+            if(!session.isDirectory())throw new IOException("后台日志目录无效");
+            chosen=p;showPayload();logSession=session;port=s.port;extremeMode=true;setExtremeChecked(true);
+            runExtreme=true;extremeToken=s.token;
+            resetLog();chart.reset();details.setText("重新连接后台引擎");
+            running=true;engineBusy.set(true);int run=++generation;
+            start.setEnabled(false);stop.setEnabled(true);pool.setEnabled(false);wallet.setEnabled(false);
+            importPayload.setEnabled(false);selectPayload.setEnabled(false);extremeSwitch.setEnabled(false);
+            updateMiningScreen();
+            launchObserver(p,"","",port,run,session,true,true,s.token);
+        }catch(Exception ex){
+            // Do not permit a stale/invalid descriptor to start another engine.
+            stopService(new Intent(this,DspService.class));ExtremeSession.clear(this,s.token);
+            state.setText("后台会话无法恢复："+ex.getMessage());
+        }
+    }
+    private void launchObserver(PayloadStore.Payload p,String endpoint,String address,int api,int run,File session,boolean attach,boolean resume,String token){
+        new Thread(()->{
+            try{
+                if(!attach)p.verify();
+                if(!current(run))return;
+                int rc=runNativeService(p,endpoint,address,api,run,session,attach,resume,token);
+                postLog(run,"载荷引擎退出: "+rc);
+                ui.post(()->{if(current(run))halt("引擎已退出，代码 "+rc);});
+            }catch(Exception e){postLog(run,"载荷失败: "+e);ui.post(()->{if(current(run))halt("载荷启动失败: "+e.getMessage());});}
+            finally{engineBusy.set(false);ui.post(()->{if(!running&&!isDestroyed()){start.setEnabled(true);importPayload.setEnabled(true);selectPayload.setEnabled(true);extremeSwitch.setEnabled(true);}});}
+        },"payload-engine").start();
+        ui.removeCallbacks(ticker);ui.post(ticker);ui.removeCallbacks(logRefresh);ui.post(logRefresh);
+    }
+    private void begin() {
+        if(running||engineBusy.get()||importBusy.get())return;
+        if(ExtremeSession.read(this)!=null){restoreExtreme();return;}
+        if(extremeMode&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            state.setText("极限模式需要通知权限，以保留通知栏停止入口");
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7502);return;
+        }
+        final PayloadStore.Payload p=chosen;
+        if(p==null){state.setText("请先导入并选择 .amp 载荷");return;}
+        String error=p.compatibility();if(error!=null){state.setText(error);return;}
+        PowerManager pm=getSystemService(PowerManager.class);
+        Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if((Build.VERSION.SDK_INT>=29&&pm!=null&&pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)||(battery!=null&&battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,-1)>=450)){state.setText("设备温度过高，暂不启动");return;}
+        final String rawEndpoint=pool.getText().toString().trim(),address=wallet.getText().toString().trim();
+        final String scheme=p.m.optString("pool_default_scheme","cppminer".equals(p.miner)?"stratum+tcp":"");
+        final String endpoint=!rawEndpoint.isEmpty()&&!rawEndpoint.contains("://")&&!scheme.isEmpty()?scheme+"://"+rawEndpoint:rawEndpoint;
+        if("stratum+tcp".equals(scheme)&&!endpoint.isEmpty()){
+            try{URI uri=new URI(endpoint);if(uri.getHost()==null||uri.getPort()<1||uri.getPort()>65535||uri.getUserInfo()!=null)throw new IllegalArgumentException();}
+            catch(Exception e){pool.setError("请检查矿池地址和端口");return;}
+        }
+        if(endpoint.isEmpty()||address.isEmpty()){state.setText("请输入矿池和钱包地址");return;}
+        if(!p.walletPattern.isEmpty()&&!address.matches(p.walletPattern)){wallet.setError("钱包地址与载荷要求不匹配");return;}
+        try(ServerSocket sock=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=sock.getLocalPort();}
+        catch(IOException e){state.setText("统计端口分配失败");return;}
+        getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
+        nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
+        final File session;
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.0.4 START payload="+p.title()+" source="+p.source);}
+        catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
+        resetLog();chart.reset();rate.setText("— "+unit());details.setText("等待统计数据");
+        runExtreme=extremeMode;extremeToken="";
+        if(runExtreme){
+            ExtremeSession s=ExtremeSession.create(p,session,port);
+            try{
+                s.save(this);extremeToken=s.token;
+                Intent bg=new Intent(this,DspService.class).setAction(ExtremeSession.START)
+                    .putExtra("token",s.token).putExtra("args",p.args(endpoint,address,port));
+                startForegroundService(bg);
+            }catch(Exception ex){ExtremeSession.clear(this,s.token);runExtreme=false;extremeToken="";state.setText("极限模式启动失败："+ex.getMessage());return;}
+        }
+        running=true;engineBusy.set(true);int run=++generation;start.setEnabled(false);stop.setEnabled(true);pool.setEnabled(false);wallet.setEnabled(false);importPayload.setEnabled(false);selectPayload.setEnabled(false);extremeSwitch.setEnabled(false);
+        updateMiningScreen();state.setText("检测载荷…");
+        launchObserver(p,endpoint,address,port,run,session,runExtreme,false,extremeToken);
+    }
+    private boolean current(int run) { return running && run==generation; }
+    private void postLog(int run,String message){postLog(run,message,true);}
+    private void postLog(int run,String message,boolean persist){
+        if(persist)synchronized(logLock){if(current(run))writeLogEvent(logSession,message);}
+        if(message.startsWith("[RATE512]")){if(current(run)){acceptRate(run,attemptId,message);synchronized(logLock){if(current(run))addBounded(logTail,message,LOG_LIMIT);}}return;}
+        synchronized(logLock){
+            if(!current(run))return;
+            addBounded(logTail,message,LOG_LIMIT);
+            if(isSummary(message))addBounded(summaryTail,message,SUMMARY_LIMIT);
+            String shortLine=compactLine(message);
+            if(shortLine!=null)addBounded(displayTail,shortLine,DISPLAY_LIMIT);
+            if(message.contains("PASS")&&message.contains("GMAC/s"))lastBench=message;
+            ++logRevision;
+        }
+    }
+    private int runNativeService(PayloadStore.Payload p,String endpoint,String address,int api,int run,File session,boolean attach,boolean resume,String token) throws Exception {
+        final long epoch=++attemptId;final String selected=p.backend;backend=selected;nativeRateExpected=p.nativeRate;
+        ui.post(()->{if(current(run)&&epoch==attemptId){lastRateReceived=0;rateEpoch=-1;nativeRateSpan=0;nativeRateGapMs=0;chart.reset();chart.setNativeMode(nativeRateExpected);rate.setText("— "+unit());details.setText("等待计算数据");state.setText("启动 "+p.title()+"…");}});
+        File logfile=new File(session,"engine.log");
+        if(!logfile.isFile()&&!logfile.createNewFile())throw new IOException("Engine log unavailable");
+        final String[] args=attach?null:p.args(endpoint,address,api);
+        CountDownLatch done=new CountDownLatch(1);AtomicInteger exit=new AtomicInteger(-1);
+        java.util.concurrent.atomic.AtomicReference<String> failure=new java.util.concurrent.atomic.AtomicReference<>("");
+        Messenger response=new Messenger(new Handler(Looper.getMainLooper()){
+            @Override public void handleMessage(Message msg){if(msg.what==GpuService.FINISHED){exit.set(msg.arg1);failure.set(msg.getData().getString("error",""));done.countDown();}}
+        });
+        ServiceConnection conn=new ServiceConnection(){
+            @Override public void onServiceConnected(ComponentName n,IBinder b){
+                if(!current(run)){done.countDown();return;}
+                try{
+                    Message req=Message.obtain(null,attach?GpuService.ATTACH:GpuService.START);Bundle payload=new Bundle();
+                    if(attach)payload.putString("token",token);
+                    else{payload.putStringArray("args",args);payload.putString("log",logfile.getAbsolutePath());payload.putString("payloadDir",p.dir.getAbsolutePath());}
+                    req.setData(payload);req.replyTo=response;
+                    new Messenger(b).send(req);
+                }catch(RemoteException e){failure.set("SERVICE_RPC: "+e);postLog(run,e.toString());done.countDown();}
+            }
+            @Override public void onServiceDisconnected(ComponentName n){failure.compareAndSet("","SERVICE_DIED: 原生进程异常退出，请查看最后一行日志");postLog(run,"载荷服务进程退出");done.countDown();}
+            @Override public void onBindingDied(ComponentName n){failure.compareAndSet("","BINDING_DIED");done.countDown();}
+            @Override public void onNullBinding(ComponentName n){failure.compareAndSet("","NULL_BINDING");done.countDown();}
+        };
+        boolean bound=bindService(new Intent(this,DspService.class),conn,Context.BIND_AUTO_CREATE);
+        if(!bound){throw new IOException("SERVICE_BIND_FAILED");}
+        final boolean bench=false;
+        long deadline=android.os.SystemClock.elapsedRealtime()+240000,lastOutput=android.os.SystemClock.elapsedRealtime();boolean ready=false;
+        try(RandomAccessFile logReader=new RandomAccessFile(logfile,"r")){
+            if(resume)logReader.seek(logReader.length());
+            while(current(run)){
+                String line;while(true){long pos=logReader.getFilePointer();line=logReader.readLine();if(line==null)break;
+                    if(done.getCount()!=0&&logReader.getFilePointer()==logReader.length()&&logReader.length()>0){long end=logReader.getFilePointer();logReader.seek(end-1);int ch=logReader.read();if(ch!=10&&ch!=13){logReader.seek(pos);break;}}
+                    lastOutput=android.os.SystemClock.elapsedRealtime();postLog(run,new String(line.getBytes(StandardCharsets.ISO_8859_1),StandardCharsets.UTF_8),false);}
+                if(done.getCount()==0)break;
+                if(bench){if(android.os.SystemClock.elapsedRealtime()-lastOutput>180000){postLog(run,"[WATCHDOG] DSP benchmark no output for 180 seconds; last RPC or CPU reference may be stalled");return -90;}}
+                else if(!ready){
+                    try{JSONObject j=summary(api);JSONArray ds=j.optJSONArray("devices");ready=p.miner.equals(j.optString("miner"))&&selected.equals(j.optString("backend"))&&ds!=null&&ds.length()>0;}catch(Exception ignored){}
+                    if(!ready&&android.os.SystemClock.elapsedRealtime()>deadline){postLog(run,"载荷 JNI 初始化超时");failure.set("STARTUP_TIMEOUT");break;}
+                }
+                done.await(nativeRateExpected?50:300,TimeUnit.MILLISECONDS);
+            }
+            if(current(run)&&!failure.get().isEmpty())throw new IOException(failure.get());
+            return exit.get();
+        }finally{try{unbindService(conn);}catch(IllegalArgumentException ignored){}}
+    }
+    private JSONObject summary(int api) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+api+"/summary").openConnection(java.net.Proxy.NO_PROXY);
+        c.setConnectTimeout(700);c.setReadTimeout(700);c.setInstanceFollowRedirects(false);
+        try{ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>65536)throw new IOException("oversized stats");}}
+            return new JSONObject(out.toString("UTF-8"));
+        }finally{c.disconnect();}
+    }
+    private String fmt(double x){String u=unit();if(x>=1e12)return String.format(Locale.US,"%.3f T%s",x/1e12,u);if(x>=1e9)return String.format(Locale.US,"%.2f G%s",x/1e9,u);if(x>=1e6)return String.format(Locale.US,"%.2f M%s",x/1e6,u);if(x>=1e3)return String.format(Locale.US,"%.2f k%s",x/1e3,u);return String.format(Locale.US,"%.0f %s",x,u);}
+    private void poll(int run,int api,int temp) {
+        long epoch=attemptId;
+        String expected=backend;
+        try {
+            JSONObject j=summary(api); PayloadStore.Payload p=chosen;if(p==null||!p.miner.equals(j.optString("miner"))||!expected.equals(j.optString("backend")))return;
+            JSONArray rates=j.getJSONObject("hashrate").getJSONArray("total"); JSONObject shares=j.getJSONObject("shares");
+            double live=rates.optDouble(0,0);
+            String d="60 秒均值："+fmt(rates.optDouble(1,0))+"  ·  接受 / 拒绝："+shares.optLong("accepted")+" / "+shares.optLong("rejected");
+            String status=(j.optBoolean("pool_connected")?"矿池已连接":"矿池未连接 / 重连中")+" · "+j.optString("backend","cpu");
+            ui.post(() -> { if(run==generation && running && epoch==attemptId){state.setText(status);if(!nativeRateExpected){rate.setText(fmt(live));chart.add(live,android.os.SystemClock.elapsedRealtime());}details.setText(nativeRateExpected?(nativeRateSpan>0?String.format(Locale.US,"RPC采样 %.0f ms · ",nativeRateSpan):"等待有效RPC样本 · ")+(nativeRateGapMs>0?String.format(Locale.US,"UI接收 %.0f ms · ",nativeRateGapMs):"")+d:d);} });
+        } catch(Exception e){ ui.post(() -> { if(run==generation && running && epoch==attemptId && !backend.isEmpty()) state.setText("启动 "+backend+" / 等待本地统计 API"); }); }
+    }
+    private synchronized void halt(String reason) {
+        synchronized(logLock){if(running)writeLogEvent(logSession,"[APP] STOP "+reason);}
+        if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
+        ++generation; ++attemptId; running=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
+        Process p=process; process=null; if(p!=null)p.destroyForcibly();
+        state.setText(reason); if(!diagnostic)rate.setText("— "+unit()); start.setEnabled(true);stop.setEnabled(false);pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());start.setEnabled(!engineBusy.get());extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    // Window-local only: prevent automatic screen timeout while the mining
+    // activity is visible. Never wake the display or defeat manual locking.
+    // The foreground mining service owns its independent partial wake lock.
+    private void updateMiningScreen(){
+        if(running&&monitorVisible)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    @Override protected void onStart(){
+        super.onStart();monitorVisible=true;++monitorEpoch;
+        ui.removeCallbacks(monitorTick);ui.post(monitorTick);
+        if(running&&runExtreme){ui.removeCallbacks(ticker);ui.post(ticker);ui.removeCallbacks(logRefresh);ui.post(logRefresh);}
+        else if(!running)restoreExtreme();
+        updateMiningScreen();
+    }
+    @Override protected void onStop(){
+        monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
+        if(running&&runExtreme){ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
+        else if(running)halt("离开界面，已停止");
+        updateMiningScreen();super.onStop();
+    }
+    @Override protected void onDestroy(){
+        monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
+        if(running&&runExtreme){running=false;++generation;++attemptId;ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
+        else if(running)halt("应用已关闭");
+        updateMiningScreen();super.onDestroy();
+    }
+}
