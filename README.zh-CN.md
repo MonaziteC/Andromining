@@ -48,6 +48,16 @@ Samsung Galaxy S24 上此前已采纳 P569 的实际运行记录：
 
 这些是本地计算吞吐，非矿池端算力或收益，不代表所有设备，也不属于新打包的 1.1 独立实测。此前等工作量 ABBA 验证相对上一生产路径取得端到端 +4.383%、DSP +2.229%。更完整的测量口径见 [BENCHMARKS](docs/BENCHMARKS.md)。
 
+## P569 跨代平台
+
+| 平台 | 源码 | 发布状态 |
+|---|---|---|
+| 骁龙 8 Gen 1 / SM8450 / v69 | [V69](algorithms/pearl-v69/) | 1.1-preview1 已通过实机启动自检；短时实测，未记录接受 Share |
+| 骁龙 8 Gen 3 / SM8650 / v75 | [V75](algorithms/pearl-v75/) | 1.1 正式版，保持不变 |
+| 骁龙 8 Gen 4（8 Elite）/ SM8750 / v79 | [V79](algorithms/pearl-v79/) | P569 公共源码编译目标；尚未完成编译及实机验证，不是正式 AMP |
+
+三平台共用原有公开 P569 核心，包含 HMX pair-plane、P567 Stage、P568 Fold，不引入私有实验算法。使用合法 Hexagon SDK 后执行 `bash algorithms/build-p569.sh v69`（也可用 `v75`、`v79`）编译独立内核对象，而非完整 AMP。V79 既有六线程 P559 运行时不代表 P569 已完成适配。
+
 ## 编译
 
 应用使用 JDK 17、Gradle 8.13、Android SDK 36.1。在仓库根目录执行：

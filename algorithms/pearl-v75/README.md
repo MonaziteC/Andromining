@@ -13,3 +13,6 @@ hexagon-clang -mv75 -mhmx -mhvx=v75 -mhvx-length=128B -O3 -fPIC -c algorithms/pe
 ```
 
 These are **compute kernels**, not a loadable AMP. The caller must manage HMX resource locking, accumulator initialization, VTCM layout, data alignment, producer/consumer ownership, exact reference and pool proof verification. The full native engine and build recipe have not yet passed public-source sanitization. No claim that this snapshot rebuilds the official AMP byte-for-byte. The privately compiled Release 1.1 AMP includes fixed P569 plus its native runtime; public binary redistribution awaits complete notice and source review. Do not call these kernels on arbitrary buffers.
+
+## Shared core
+The source remains the single canonical P569 implementation for the [V69](../pearl-v69/) and [V79](../pearl-v79/) build profiles. V75 Release 1.1 is unchanged. Use `bash algorithms/build-p569.sh v75` for the equivalent object build.

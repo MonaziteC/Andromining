@@ -4,7 +4,7 @@
 
 **Android modular mining runtime · Android 模块化挖矿与异构计算项目**
 
-Andromining separates the Android application from native algorithm payloads. The universal APK contains the UI, monitor, log and payload loader; it contains no mining engine. A compatible, explicitly imported AMP supplies the mining implementation. The first public algorithm line is Pearl (PRL) for Snapdragon 8 Gen 3 / Hexagon v75.
+Andromining separates the Android application from native algorithm payloads. The universal APK contains the UI, monitor, log and payload loader; it contains no mining engine. A compatible, explicitly imported AMP supplies the mining implementation. The public Pearl (PRL) P569 compute core has explicit v69, v75 and v79 build profiles.
 
 > **Release status / 发布状态：** Android 主程序源码及正式 P569 计算核心已公开。完整可独立重建 AMP 的原生运行时仍在清理与第三方授权审查中；当前仓库不是完整的 AMP 源码构建树。
 
@@ -23,7 +23,7 @@ Andromining separates the Android application from native algorithm payloads. Th
 4. Start mining from the dashboard, observe the startup correctness checks, local rate, accepted/rejected shares and temperature. Stop manually when finished. Use 导出完整 .log to report reproducible results.
 5. Extreme mode supports user-initiated background/screen-off execution with a stop notification. It is optional. Use only on hardware you own or are authorized to use; sustained compute heats devices and consumes battery. Stop if the device overheats or becomes unstable. Do not disable thermal protections.
 
-Only import native code from a trusted publisher. SHA-256 and ELF checks verify file integrity/architecture, **not publisher identity**. The public UI does not bundle an engine, automatically fall back to an older backend, or begin mining without user action. Android firmware/vendor FastRPC access can differ. V69/v79 support in the loader is not a claim of an available stable payload for those chips.
+Only import native code from a trusted publisher. SHA-256 and ELF checks verify file integrity/architecture, **not publisher identity**. The public UI does not bundle an engine, automatically fall back to an older backend, or begin mining without user action. Android firmware/vendor FastRPC access can differ. V69 has short device validation; V79 has a source target only. Loader support is not a claim of stable AMP availability.
 
 ### 实测 / Measurements
 
@@ -39,6 +39,16 @@ On a Samsung Galaxy S24, SM8650, four HVX contexts, 8 MiB VTCM, batch 32, earlie
 | Observed maximum HMX sensor | 95.4 °C |
 
 A prior valid equal-work ABBA adoption run reported +4.383% end-to-end and +2.229% DSP throughput versus the preceding production path. These are local MAC/s measurements, **not pool hashrate or profitability**. Not independently verified on the exact Release 1.1 package; see [measurement protocol and limitations](docs/BENCHMARKS.md).
+
+## Cross-generation P569 / 跨代 P569
+
+| Platform | Source target | Status |
+|---|---|---|
+| Snapdragon 8 Gen 1 (SM8450), Hexagon v69 | [V69](algorithms/pearl-v69/) | 1.1-preview1; real-device startup gates passed; short run, no accepted share recorded |
+| Snapdragon 8 Gen 3 (SM8650), Hexagon v75 | [V75](algorithms/pearl-v75/) | Release 1.1; unchanged stable baseline |
+| Snapdragon 8 Gen 4 / 8 Elite (SM8750), Hexagon v79 | [V79](algorithms/pearl-v79/) | P569 source target; compilation and device validation pending; not a stable AMP |
+
+All three profiles use exactly the same already-public P569 compute source (HMX pair-plane export, P567 Stage, P568 Fold). No private research algorithms are published. Build the standalone kernel object with `bash algorithms/build-p569.sh v69` (or `v75`, `v79`) using a compatible licensed Hexagon SDK. This does not build an AMP. V79's existing six-owner P559 runtime is not a verified P569 port.
 
 ### Build / 构建
 

@@ -15,3 +15,11 @@ Repository's recorded P569 adoption run used 704 attempts per measured ABBA leg.
 ## Reproduction
 
 Report exact APK/AMP version and SHA-256, SoC/firmware, initial temperature, battery/charging state and cooling, sample count, elapsed window, attempts, rate weighted by elapsed time, late-window rate, peak, temperature and accepted/rejected shares. Repeat baseline and candidate at comparable temperature; use equal completed work and independent CPU correctness validation before comparing. Do not publish wallet, credentials, pool job headers, device identifiers or raw private logs. Do not report the peak as sustained performance.
+
+## V69 / 1.1-preview1 — 2026-12-03 device run
+
+Snapdragon 8 Gen 1, four HVX contexts, 8192 KiB VTCM, initial Q6 1496 MHz, batch 32, same workload and P569 fixed dispatch. 84 completed-RPC samples over approximately 43 s. Peak 5.032 TMAC/s; weighted local rate approximately 3.688 TMAC/s; final ~12 s approximately 3.482 TMAC/s. First complete DSP window 3.808 TMAC/s, end-to-end 3.707 TMAC/s; logged cumulative 3.65 TMAC/s including preparation. Fixed, owner, thread and delta checks passed. Pool authorized; no accepted share observed in this short run. NSP sensor rose from 31.7 to 94.7°C; no separate HVX/HMX readings. Battery power is whole-device telemetry. These results do not establish sustained stability or controlled cross-platform performance.
+
+## V79 / P569
+
+No P569 V79 device measurement is available. Do not substitute P559 measurements or theoretical values.
