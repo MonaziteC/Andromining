@@ -122,7 +122,7 @@ final class DashboardViews {
         Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,12),dp(c,10),dp(c,12),dp(c,10));
             GradientDrawable bg=new GradientDrawable();bg.setColor(0xff253140);bg.setCornerRadius(dp(c,12));setBackground(bg);
             TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
-            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL);addView(value);
+            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));addView(value);
             meter=new Meter(c);LayoutParams lp=new LayoutParams(-1,dp(c,4));lp.topMargin=dp(c,5);addView(meter,lp);
         }
         void set(double v,String unit,double max,double warn,double hot){
