@@ -1,0 +1,10 @@
+<resources>
+<style name="Theme.CPPminer" parent="Theme.Material3Expressive.Dark.NoActionBar">
+<item name="colorPrimary">#93E3CF</item><item name="colorOnPrimary">#00382E</item>
+<item name="colorPrimaryContainer">#005246</item><item name="colorOnPrimaryContainer">#B1F5E4</item>
+<item name="colorSecondary">#B6C9EF</item><item name="colorSurface">#101923</item>
+<item name="colorSurfaceContainer">#1C2837</item><item name="colorOnSurface">#E2EAF4</item>
+<item name="android:windowLightStatusBar">false</item><item name="android:windowLightNavigationBar">false</item>
+<item name="android:windowBackground">#101923</item>
+</style>
+</resources>
