@@ -12,9 +12,11 @@ final class DashboardViews {
     private static int dp(Context c,float x){return Math.round(x*c.getResources().getDisplayMetrics().density);}
     private static int color(View v,int attr,int fallback){return MaterialColors.getColor(v,attr,fallback);}
     static final class RateChart extends View {
-        private final double[] data=new double[256];
+        private final double[] data=new double[4096];
         private final long[] times=new long[data.length];
         private boolean nativeMode=false;
+        private int windowSeconds=60;
+        void setWindowSeconds(int seconds){windowSeconds=seconds;invalidate();}
         private int size=0,head=0;
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path line=new Path(),area=new Path();
@@ -30,10 +32,10 @@ final class DashboardViews {
             if(right<=left||bottom<=top)return;
             int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
             p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
-            c.drawText(nativeMode?"最近 60 秒 · RPC真实采样（约0.5s）":"最近 60 秒 · API统计窗口",left,dp(getContext(),13),p);
+            c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
             long now=android.os.SystemClock.elapsedRealtime();
-            while(size>0&&times[(head-size+data.length)%data.length]<now-60000)size--;
-            double max=0;for(int i=0;i<size;i++)max=Math.max(max,data[(head-size+i+data.length)%data.length]);
+            while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
+            double max=0;for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L)max=Math.max(max,data[k]);}
             double unit=max>=1e12?1e12:max>=1e9?1e9:max>=1e6?1e6:1;
             String suffix=unit==1e12?"T":unit==1e9?"G":unit==1e6?"M":"";
             double ymax=max>0?Math.ceil(max/unit*1.10*2)/2*unit:1e12;
@@ -47,7 +49,8 @@ final class DashboardViews {
                 line.reset();long last=0;int count=0;
                 for(int i=0;i<size;i++){
                     int k=(head-size+i+data.length)%data.length;
-                    float x=right-(right-left)*Math.max(0,now-times[k])/60000f;
+                    if(times[k]<now-windowSeconds*1000L)continue;
+                    float x=right-(right-left)*Math.max(0,now-times[k])/(windowSeconds*1000f);
                     float y=bottom-(bottom-top)*(float)(data[k]/ymax);
                     if(count==0||times[k]-last>1800)line.moveTo(x,y);else line.lineTo(x,y);
                     last=times[k];count++;
@@ -55,10 +58,10 @@ final class DashboardViews {
                 p.setColor(accent);p.setAlpha(255);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(getContext(),2));p.setStrokeJoin(Paint.Join.ROUND);c.drawPath(line,p);p.setStyle(Paint.Style.FILL);
                 for(int i=0;i<size;i++){
                     int k=(head-size+i+data.length)%data.length;
-                    if(i==0||times[k]-times[(k+data.length-1)%data.length]>1800)c.drawCircle(right-(right-left)*Math.max(0,now-times[k])/60000f,bottom-(bottom-top)*(float)(data[k]/ymax),dp(getContext(),2),p);
+                    if(times[k]>=now-windowSeconds*1000L&&(i==0||times[k]-times[(k+data.length-1)%data.length]>1800))c.drawCircle(right-(right-left)*Math.max(0,now-times[k])/(windowSeconds*1000f),bottom-(bottom-top)*(float)(data[k]/ymax),dp(getContext(),2),p);
                 }
             }
-            p.setColor(ink);p.setAlpha(160);c.drawText("-60s",left,getHeight()-dp(getContext(),5),p);c.drawText("现在",right-dp(getContext(),24),getHeight()-dp(getContext(),5),p);p.setAlpha(255);
+            p.setColor(ink);p.setAlpha(160);c.drawText(windowSeconds==60?"-60s":"-"+windowSeconds/60+"m",left,getHeight()-dp(getContext(),5),p);c.drawText("现在",right-dp(getContext(),24),getHeight()-dp(getContext(),5),p);p.setAlpha(255);
         }
     }
     static final class SensorGrid extends LinearLayout {
