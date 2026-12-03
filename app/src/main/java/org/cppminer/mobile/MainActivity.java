@@ -81,6 +81,11 @@ public class MainActivity extends AppCompatActivity {
     private TextView avgMetric,peakMetric,sharesMetric,eventsView,sessionPool,sessionBackend,sessionVersion,logSummary,toolbarStatus,effMetric;
     private double sessionPeak=Double.NaN,lastLive=Double.NaN,lastPower=Double.NaN;
     private final ArrayList<MaterialButton> logFilters=new ArrayList<>();
+    private static final int NAV_SURFACE=0xff1a2330;
+    private LinearLayout insetRoot;
+    private View navigationInset;
+    private int systemBottom=0,imeBottom=0;
+    private com.google.android.material.button.MaterialButtonToggleGroup logModeGroup;
     private long lastOverviewRevision=-1,lastOverviewUi=0;
     private long sessionPasses=0,sessionSummaries=0,sessionIssues=0;
     private final java.util.ArrayDeque<String> eventRaw=new java.util.ArrayDeque<>();
@@ -266,6 +271,20 @@ public class MainActivity extends AppCompatActivity {
         c.setCardBackgroundColor(MaterialColors.getColor(c,com.google.android.material.R.attr.colorSurfaceContainer,0xff202c3e));
         c.setStrokeWidth(dp(1));c.setStrokeColor(0xff2b3948);LinearLayout content=vertical(20);c.addView(content);add(page,c,top);return content;
     }
+    private MaterialButton segment(String label,int tag){
+        MaterialButton b=action(label,true);
+        b.setId(View.generateViewId());b.setTag(tag);b.setCheckable(true);
+        b.setTextSize(12);b.setSingleLine(true);b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setPaddingRelative(dp(6),0,dp(6),0);
+        b.setCornerRadius(dp(16));
+        b.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff284b46,0xff1a2330}));
+        b.setTextColor(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffa6b4c4}));
+        return b;
+    }
+    private com.google.android.material.button.MaterialButtonToggleGroup segments(){
+        com.google.android.material.button.MaterialButtonToggleGroup group=new com.google.android.material.button.MaterialButtonToggleGroup(this);
+        group.setSingleSelection(true);group.setSelectionRequired(true);return group;
+    }
     private MaterialButton action(String label,boolean outlined) {
         MaterialButton b=new MaterialButton(this,null,outlined?com.google.android.material.R.attr.materialButtonOutlinedStyle:com.google.android.material.R.attr.materialButtonStyle);
         b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setCornerRadius(dp(14));b.setInsetTop(0);b.setInsetBottom(0);b.setPaddingRelative(dp(14),0,dp(14),0);b.setTypeface(Typeface.create(UI_FONT,500,false));
@@ -309,7 +328,7 @@ public class MainActivity extends AppCompatActivity {
         if(!Double.isFinite(value)||value<0)return;
         lastLive=value;sessionPeak=Double.isFinite(sessionPeak)?Math.max(sessionPeak,value):value;
         if(peakMetric!=null)peakMetric.setText(fmt(sessionPeak));
-        if(rateCaption!=null)rateCaption.setText(nativeRateExpected?"实时吞吐 · RPC 实际采样":"实时吞吐 · 10 秒 API 窗口");
+        if(rateCaption!=null)rateCaption.setText("实际挖矿吞吐");
     }
     private void resetMetrics(){
         sessionPeak=lastLive=Double.NaN;poolConnected=false;
@@ -451,7 +470,9 @@ public class MainActivity extends AppCompatActivity {
     }
     private void selectLogMode(int mode){
         logMode=mode;followLog=true;
-        for(MaterialButton button:logFilters){boolean selected=((Integer)button.getTag())==mode;button.setChecked(selected);button.setBackgroundTintList(ColorStateList.valueOf(selected?0xff284b46:0xff1a2330));button.setTextColor(selected?0xffa9e9d8:0xffdce6f1);}
+        if(logModeGroup!=null&&mode>=0&&mode<logFilters.size()){
+            int id=logFilters.get(mode).getId();if(logModeGroup.getCheckedButtonId()!=id)logModeGroup.check(id);
+        }
         refreshLog(true);
     }
     private void syncFab(){
@@ -469,12 +490,22 @@ public class MainActivity extends AppCompatActivity {
         if(expanded)rp.setMarginStart(dp(16));else rp.topMargin=dp(16);
         left.setLayoutParams(lp);right.setLayoutParams(rp);
     }
+    private void syncNavigationInset(){
+        if(insetRoot==null||navigationInset==null)return;
+        boolean show=!wideNav&&!editingIme;
+        int footer=show?systemBottom:0;
+        int padding=Math.max(systemBottom,imeBottom)-footer;
+        if(insetRoot.getPaddingBottom()!=padding)insetRoot.setPadding(insetRoot.getPaddingLeft(),insetRoot.getPaddingTop(),insetRoot.getPaddingRight(),padding);
+        android.view.ViewGroup.LayoutParams lp=navigationInset.getLayoutParams();
+        if(lp.height!=footer){lp.height=footer;navigationInset.setLayoutParams(lp);}
+        navigationInset.setVisibility(show?View.VISIBLE:View.GONE);
+    }
     private void updateNavVisibility(){
         navigation.setVisibility(!wideNav&&!editingIme?View.VISIBLE:View.GONE);
         sidebar.setVisibility(wideNav?View.VISIBLE:View.GONE);
         rail.setVisibility(wideNav&&!expandedNav?View.VISIBLE:View.GONE);
         wideMenu.setVisibility(expandedNav?View.VISIBLE:View.GONE);
-        sideWord.setVisibility(expandedNav?View.VISIBLE:View.GONE);
+        sideWord.setVisibility(expandedNav?View.VISIBLE:View.GONE);syncNavigationInset();
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -482,9 +513,12 @@ public class MainActivity extends AppCompatActivity {
         // One explicit edge-to-edge owner; avoid decor fitting and root padding both
         // subtracting the IME height on Android 15/16 and vendor builds.
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if(Build.VERSION.SDK_INT>=29)getWindow().setNavigationBarContrastEnforced(false);
+        WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        LinearLayout root=vertical(0);
+        LinearLayout root=vertical(0);insetRoot=root;
         root.setFocusableInTouchMode(true);
         root.setBackgroundColor(MaterialColors.getColor(root,com.google.android.material.R.attr.colorSurface,0xff101824));setContentView(root);
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.HORIZONTAL);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
@@ -513,17 +547,18 @@ public class MainActivity extends AppCompatActivity {
         threads=Math.max(1,Runtime.getRuntime().availableProcessors()/2);
         String soc=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL:Build.HARDWARE;
         LinearLayout hero=card(homeLeft,0);
-        LinearLayout rateHeader=vertical(0);add(hero,rateHeader,0);rateCaption=muted("实际挖矿吞吐",14);rateHeader.addView(rateCaption,new LinearLayout.LayoutParams(-1,-2));
-         LinearLayout ranges=new LinearLayout(this);ranges.setOrientation(LinearLayout.HORIZONTAL);
-        com.google.android.material.button.MaterialButtonToggleGroup rangeGroup=new com.google.android.material.button.MaterialButtonToggleGroup(this);
-        rangeGroup.setSingleSelection(true);rangeGroup.setSelectionRequired(true);
-        int[] windows={60,300,900};String[] labels={"60 秒","5 分钟","15 分钟"};
+        LinearLayout rateHeader=horizontal();add(hero,rateHeader,0);
+        rateCaption=muted("实际挖矿吞吐",13);
+        rateHeader.addView(rateCaption,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout ranges=horizontal();
+        com.google.android.material.button.MaterialButtonToggleGroup rangeGroup=segments();
+        int[] windows={60,300,900};String[] labels={"60秒","5分钟","15分钟"};
         for(int i=0;i<windows.length;i++){
-            MaterialButton rb=action(labels[i],true);rb.setId(View.generateViewId());rb.setTag(windows[i]);rb.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff284b46,0xff1a2330}));rb.setTextColor(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffa6b4c4}));rb.setInsetTop(0);rb.setInsetBottom(0);rb.setTextSize(12);rb.setMinWidth(0);rb.setMinimumWidth(0);rb.setPaddingRelative(dp(10),0,dp(10),0);
+            MaterialButton rb=segment(labels[i],windows[i]);
             rangeGroup.addView(rb,new LinearLayout.LayoutParams(-2,dp(48)));
             if(i==0)rangeGroup.check(rb.getId());
         }
-        ranges.addView(rangeGroup);rateHeader.addView(ranges,new LinearLayout.LayoutParams(-2,-2));
+        ranges.addView(rangeGroup);LinearLayout.LayoutParams rangeP=new LinearLayout.LayoutParams(-2,-2);rangeP.setMarginStart(dp(4));rateHeader.addView(ranges,rangeP);
         rate=text("— T/s",44);rate.setTypeface(UI_BOLD);rate.setFontFeatureSettings("tnum");add(hero,rate,12);
         state=muted("未运行",13);add(hero,state,4);
         chart=new DashboardViews.RateChart(this);hero.addView(chart,new LinearLayout.LayoutParams(-1,dp(200)));
@@ -650,13 +685,13 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);logs.addView(filterRow,footerP);
         filterRow.setPaddingRelative(0,0,dp(68),0);
         String[] modes={"精简","完整缓冲","摘要"};
+        logModeGroup=segments();filterRow.addView(logModeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
         for(int i=0;i<modes.length;i++){
-            final int mode=i;MaterialButton filter=action(modes[i],true);filter.setTag(mode);filter.setCheckable(true);
-            filter.setMinWidth(0);filter.setMinimumWidth(0);filter.setPaddingRelative(dp(4),0,dp(4),0);
-            filter.setTextSize(12);filter.setSingleLine(true);logFilters.add(filter);
-            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,dp(48),1);if(i>0)fp.setMarginStart(dp(6));filterRow.addView(filter,fp);
-            filter.setOnClickListener(v->selectLogMode(mode));
+            MaterialButton filter=segment(modes[i],i);logFilters.add(filter);
+            logModeGroup.addView(filter,new LinearLayout.LayoutParams(0,dp(48),1));
         }
+        logModeGroup.check(logFilters.get(0).getId());
+        logModeGroup.addOnButtonCheckedListener((group,id,checked)->{if(checked){View v=group.findViewById(id);if(v!=null)selectLogMode((Integer)v.getTag());}});
         selectLogMode(0);
         copyFab=newLogFab(R.drawable.ic_copy_menu,"复制与导出");
         logFrame.addView(copyFab,logFabParams());
@@ -675,7 +710,11 @@ public class MainActivity extends AppCompatActivity {
         rail.getMenu().add(0,3,2,"日志").setIcon(R.drawable.ic_log);
         navigation.setLabelVisibilityMode(com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_UNLABELED);
         navigation.setItemIconSize(dp(24));navigation.setMinimumHeight(dp(56));navigation.setPadding(0,0,0,0);
-        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(56)));config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
+        navigation.setBackgroundColor(NAV_SURFACE);
+        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(56)));
+        navigationInset=new View(this);navigationInset.setBackgroundColor(NAV_SURFACE);
+        root.addView(navigationInset,new LinearLayout.LayoutParams(-1,0));
+        config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
             int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
@@ -702,7 +741,10 @@ public class MainActivity extends AppCompatActivity {
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
             logPanel.setPadding(dp(expanded?12:8),dp(expanded?12:8),dp(expanded?12:8),dp(8));
             logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
-            boolean headerWide=widthDp>=1200;rateHeader.setOrientation(headerWide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);rateHeader.setGravity(Gravity.CENTER_VERTICAL);rateCaption.setLayoutParams(headerWide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
+            boolean headerWide=widthDp>=300*Math.max(1f,getResources().getConfiguration().fontScale);
+            rateHeader.setOrientation(headerWide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);rateHeader.setGravity(Gravity.CENTER_VERTICAL);
+            rateCaption.setLayoutParams(headerWide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,-2);if(headerWide)rp.setMarginStart(dp(4));else rp.topMargin=dp(4);ranges.setLayoutParams(rp);
             chart.getLayoutParams().height=dp(expanded?216:180);chart.requestLayout();
         });
         // Consume insets at the root so Material children do not add them again.
@@ -712,8 +754,8 @@ public class MainActivity extends AppCompatActivity {
             Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
             Insets ime=insets.getInsets(WindowInsetsCompat.Type.ime());
             boolean editing=insets.isVisible(WindowInsetsCompat.Type.ime());
-            int bottom=Math.max(bars.bottom,ime.bottom);
-            v.setPadding(Math.max(bars.left,ime.left),bars.top,Math.max(bars.right,ime.right),bottom);
+            systemBottom=bars.bottom;imeBottom=ime.bottom;
+            v.setPadding(Math.max(bars.left,ime.left),bars.top,Math.max(bars.right,ime.right),v.getPaddingBottom());
             editingIme=editing;updateNavVisibility();
             if(editing&&config.getVisibility()==View.VISIBLE){
                 config.post(()->{
@@ -1144,7 +1186,7 @@ public class MainActivity extends AppCompatActivity {
         if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
         ++generation; ++attemptId; running=false; poolConnected=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
         Process p=process; process=null; if(p!=null)p.destroyForcibly();
-        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));rateCaption.setText("最后一次有效吞吐 · 已停止");}else if(!diagnostic){rate.setText("— T/s");rateCaption.setText("实际挖矿吞吐 · 已停止");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));rateCaption.setText("最后一次吞吐");}else if(!diagnostic){rate.setText("— T/s");rateCaption.setText("实际挖矿吞吐");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     // Window-local only: prevent automatic screen timeout while the mining
     // activity is visible. Never wake the display or defeat manual locking.
