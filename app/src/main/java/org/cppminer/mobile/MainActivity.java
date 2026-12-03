@@ -650,8 +650,11 @@ public class MainActivity extends AppCompatActivity {
         // Page-level controls: search above the reader, filters and FAB below.
         LinearLayout logPanel=vertical(8);logPanel.setBackground(panel(0xff182431,20));
         logs.addView(logPanel,new LinearLayout.LayoutParams(-1,0,1));
-        EditText search=field(logPanel,"搜索日志",android.text.InputType.TYPE_CLASS_TEXT);
-        setRowGap(logPanel.getChildAt(0),0);search.setTextSize(13);
+        // On expanded windows the search and diagnostic counters share one header.
+        LinearLayout logHeader=horizontal();logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout searchHost=vertical(0);logHeader.addView(searchHost,new LinearLayout.LayoutParams(0,-2,1));
+        EditText search=field(searchHost,"搜索日志",android.text.InputType.TYPE_CLASS_TEXT);
+        setRowGap(searchHost.getChildAt(0),0);search.setTextSize(13);
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){logQuery=s.toString().toLowerCase(Locale.ROOT);followLog=true;refreshLog(true);}
@@ -673,13 +676,17 @@ public class MainActivity extends AppCompatActivity {
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
         log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
         log.setPadding(dp(8),dp(8),dp(8),dp(8));logScroll.addView(log);
-        LinearLayout logTools=vertical(12);logTools.setBackground(panel(0xff202d3b,12));
-        add(logTools,heading("会话诊断"),0);separator(logTools,8);
-        LinearLayout passRow=new LinearLayout(this);add(logTools,passRow,8);passCount=metric(passRow,"通过记录");
-        LinearLayout sumRow=new LinearLayout(this);add(logTools,sumRow,8);summaryCount=metric(sumRow,"摘要记录");
-        LinearLayout issueRow=new LinearLayout(this);add(logTools,issueRow,8);issueCount=metric(issueRow,"警告 / 错误");
-        issueRow.setOnClickListener(v->showWarningLog());
-        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(200),-2);toolsP.setMarginStart(dp(12));logBody.addView(logTools,toolsP);
+        LinearLayout logTools=horizontal();logTools.setPadding(dp(12),dp(6),dp(12),dp(6));
+        logTools.setBackground(panel(0xff202d3b,12));
+        logTools.setContentDescription("会话诊断");
+        LinearLayout passRow=horizontal();logTools.addView(passRow,new LinearLayout.LayoutParams(0,-2,1));passCount=metric(passRow,"通过记录");
+        View diagDivider1=new View(this);diagDivider1.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd1=new LinearLayout.LayoutParams(dp(1),dp(30));dd1.setMarginEnd(dp(10));logTools.addView(diagDivider1,dd1);
+        LinearLayout sumRow=horizontal();logTools.addView(sumRow,new LinearLayout.LayoutParams(0,-2,1));summaryCount=metric(sumRow,"摘要记录");
+        View diagDivider2=new View(this);diagDivider2.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd2=new LinearLayout.LayoutParams(dp(1),dp(30));dd2.setMarginEnd(dp(10));logTools.addView(diagDivider2,dd2);
+        LinearLayout issueRow=horizontal();logTools.addView(issueRow,new LinearLayout.LayoutParams(0,-2,1));issueCount=metric(issueRow,"警告 / 错误");
+        issueRow.setMinimumHeight(dp(48));issueRow.setOnClickListener(v->showWarningLog());
+        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);toolsP.setMarginStart(dp(12));logHeader.addView(logTools,toolsP);
+        logTools.setVisibility(View.GONE);
         // This footer sits OUTSIDE the reader card. The trailing 68dp slot is reserved
         // for the page-level copy FAB so it cannot cover any log or filter.
         LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);logs.addView(filterRow,footerP);
@@ -739,7 +746,13 @@ public class MainActivity extends AppCompatActivity {
             toolbar.setPadding(pad,0,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56);toolbar.requestLayout();
             fabP.setMarginEnd(pad);fabP.bottomMargin=pad;miningFab.setLayoutParams(fabP);
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
-            logPanel.setPadding(dp(expanded?12:8),dp(expanded?12:8),dp(expanded?12:8),dp(8));
+            logPanel.setPadding(dp(expanded?16:8),dp(expanded?12:8),dp(expanded?16:8),dp(8));
+            // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
+            logBodyP.topMargin=dp(expanded?10:6);logBody.setLayoutParams(logBodyP);
+            logModeGroup.setLayoutParams(expanded?new LinearLayout.LayoutParams(dp(336),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
+            log.setTextSize(expanded?13:12);
+            log.setPadding(dp(expanded?12:8),dp(8),dp(expanded?12:8),dp(8));
+            if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
             logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
             boolean headerWide=widthDp>=300*Math.max(1f,getResources().getConfiguration().fontScale);
             rateHeader.setOrientation(headerWide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);rateHeader.setGravity(Gravity.CENTER_VERTICAL);
