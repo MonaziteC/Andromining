@@ -21,6 +21,7 @@ final class DashboardViews {
         private long frozenAt=0;
         void freeze(){frozenAt=android.os.SystemClock.elapsedRealtime();invalidate();}
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Typeface chartFont=Typeface.create("sans-serif-condensed",Typeface.NORMAL);
         private final Path line=new Path(),area=new Path();
         RateChart(Context c){super(c);setNativeMode(false);}
         void setNativeMode(boolean mode){nativeMode=mode;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
@@ -33,25 +34,30 @@ final class DashboardViews {
             float left=dp(getContext(),4),right=getWidth()-dp(getContext(),45),top=dp(getContext(),24),bottom=getHeight()-dp(getContext(),23);
             if(right<=left||bottom<=top)return;
             int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
-            p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
+            p.setStyle(Paint.Style.FILL);p.setTypeface(chartFont);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
             c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
             long now=frozenAt>0?frozenAt:android.os.SystemClock.elapsedRealtime();
             while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
-            double max=0;for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L)max=Math.max(max,data[k]);}
-            if(max==0&&size==0){
-                p.setColor(ink);p.setAlpha(38);p.setStrokeWidth(dp(getContext(),1));c.drawLine(left,bottom,right,bottom,p);
-                p.setAlpha(155);p.setTextSize(dp(getContext(),13));p.setTextAlign(Paint.Align.CENTER);c.drawText("暂无吞吐采样", (left+right)/2,(top+bottom)/2,p);
-                p.setTextSize(dp(getContext(),11));p.setAlpha(115);c.drawText("开始计算后显示实时趋势",(left+right)/2,(top+bottom)/2+dp(getContext(),21),p);
+            double max=0;int visible=0;
+            for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L){visible++;max=Math.max(max,data[k]);}}
+            if(visible==0){
+                // Center the two-line block inside the FULL chart width, not the axis-reserved plot.
+                float centerX=getWidth()/2f,centerY=(top+getHeight()-dp(getContext(),4))/2f;
+                p.setTextAlign(Paint.Align.CENTER);p.setTextSize(dp(getContext(),14));Paint.FontMetrics first=p.getFontMetrics();
+                float firstH=first.descent-first.ascent,gap=dp(getContext(),7);
+                p.setTextSize(dp(getContext(),12));Paint.FontMetrics second=p.getFontMetrics();
+                float secondH=second.descent-second.ascent,blockTop=centerY-(firstH+gap+secondH)/2f;
+                p.setAlpha(190);p.setTextSize(dp(getContext(),14));c.drawText("暂无吞吐采样",centerX,blockTop-first.ascent,p);
+                p.setAlpha(140);p.setTextSize(dp(getContext(),12));c.drawText("开始计算后显示实时趋势",centerX,blockTop+firstH+gap-second.ascent,p);
                 p.setTextAlign(Paint.Align.LEFT);p.setAlpha(255);return;
             }
-            double unit=max>=1e12?1e12:max>=1e9?1e9:max>=1e6?1e6:1;
-            String suffix=unit==1e12?"T":unit==1e9?"G":unit==1e6?"M":"";
-            double ymax=max>0?Math.ceil(max/unit*1.10*2)/2*unit:1e12;
-            if(max==0){unit=1e12;suffix="T";}
+            double unit=1e12;
+            double ymax=max>0?Math.ceil(max/unit*1.10*100)/100*unit:1e12;
+            if(ymax<=0)ymax=1e12;
             for(int i=0;i<=3;i++){
                 float y=bottom-(bottom-top)*i/3f;
                 p.setColor(ink);p.setAlpha(35);p.setStrokeWidth(dp(getContext(),1));c.drawLine(left,y,right,y,p);
-                p.setAlpha(180);c.drawText(String.format(Locale.US,"%.1f%s",ymax/unit*i/3,suffix),right+dp(getContext(),4),y+dp(getContext(),3),p);
+                p.setAlpha(180);c.drawText(String.format(Locale.US,ymax<unit?"%.2f":"%.1f",ymax/unit*i/3)+"T",right+dp(getContext(),4),y+dp(getContext(),3),p);
             }
             if(size>0){
                 line.reset();area.reset();long last=0;int count=0;float prevX=0;
@@ -86,8 +92,8 @@ final class DashboardViews {
             String[] names={"HVX","HMX","CPU","GPU","电池","NPU","SoC","外壳","电池净功率","内存"};
             grid=new LinearLayout(c);grid.setOrientation(VERTICAL);addView(grid,new LayoutParams(-1,-2));
             for(int i=0;i<tiles.length;i++)tiles[i]=new Tile(c,names[i]);
-            more=new TextView(c);more.setTextSize(13);more.setTextColor(0xff96e1ce);more.setGravity(android.view.Gravity.CENTER_VERTICAL);more.setMinHeight(dp(c,48));more.setOnClickListener(v->{expanded=!expanded;rebuild(availableMask);});addView(more,new LayoutParams(-1,-2));
-            status=new TextView(c);status.setTextSize(12);status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
+            more=new TextView(c);more.setTextSize(13);more.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));more.setTextColor(0xff96e1ce);more.setGravity(android.view.Gravity.CENTER_VERTICAL);more.setMinHeight(dp(c,48));more.setOnClickListener(v->{expanded=!expanded;rebuild(availableMask);});addView(more,new LayoutParams(-1,-2));
+            status=new TextView(c);status.setTextSize(12);status.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
             LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,4);addView(status,lp);rebuild(0);
         }
         private void rebuild(int mask){
@@ -121,8 +127,8 @@ final class DashboardViews {
         private final Meter meter;
         Tile(Context c,String label){super(c);setOrientation(VERTICAL);setPadding(dp(c,12),dp(c,10),dp(c,12),dp(c,10));
             GradientDrawable bg=new GradientDrawable();bg.setColor(0xff253140);bg.setCornerRadius(dp(c,12));setBackground(bg);
-            TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
-            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));addView(value);
+            TextView title=new TextView(c);title.setText(label);title.setTextSize(11);title.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));title.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));addView(title);
+            value=new TextView(c);value.setText("—");value.setTextSize(22);value.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));value.setFontFeatureSettings("tnum");addView(value);
             meter=new Meter(c);LayoutParams lp=new LayoutParams(-1,dp(c,4));lp.topMargin=dp(c,5);addView(meter,lp);
         }
         void set(double v,String unit,double max,double warn,double hot){
