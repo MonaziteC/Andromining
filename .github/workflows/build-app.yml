@@ -42,9 +42,9 @@ jobs:
           set -euo pipefail
           rm -rf app/src/main/jniLibs app/src/main/assets/dsp-v75 app/src/main/assets/dsp-v79 app/src/main/assets/dsp-v75-hvx45 app/src/main/assets/kernels
           gradle --build-cache --no-daemon --console=plain assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk Andromining-1.1-preview6-Universal.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Andromining-1.1-preview7-Universal.apk
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          apk=Andromining-1.1-preview6-Universal.apk
+          apk=Andromining-1.1-preview7-Universal.apk
           if [ -n "$SIGNING_KEY_B64$SIGNING_STORE_PASSWORD$SIGNING_KEY_PASSWORD$SIGNING_KEY_ALIAS$SIGNING_CERT_SHA256" ]; then
             : "${SIGNING_KEY_B64:?Missing keystore secret}" "${SIGNING_STORE_PASSWORD:?Missing store password}" "${SIGNING_KEY_PASSWORD:?Missing key password}" "${SIGNING_KEY_ALIAS:?Missing alias}" "${SIGNING_CERT_SHA256:?Missing pinned certificate}"
             umask 077
@@ -63,17 +63,17 @@ jobs:
             echo 'TEMPORARY_DEBUG_SIGNING: not upgrade-compatible across builds' | tee -a signing-cert.txt
             echo "::warning::Temporary debug signing; configure persistent signing before distributing updates."
           fi
-          unzip -Z1 Andromining-1.1-preview6-Universal.apk > apk-contents.txt
+          unzip -Z1 Andromining-1.1-preview7-Universal.apk > apk-contents.txt
           if grep -E 'libcppminer|libpearlx|assets/dsp-' apk-contents.txt; then exit 1; fi
-          sha256sum Andromining-1.1-preview6-Universal.apk > SHA256.txt
+          sha256sum Andromining-1.1-preview7-Universal.apk > SHA256.txt
           mkdir -p release-notices
           cp LICENSE THIRD_PARTY_NOTICES.md release-notices/
           cp -R licenses release-notices/
       - uses: actions/upload-artifact@v4
         with:
-          name: Andromining-1.1-preview6-Universal
+          name: Andromining-1.1-preview7-Universal
           path: |
-            Andromining-1.1-preview6-Universal.apk
+            Andromining-1.1-preview7-Universal.apk
             SHA256.txt
             signing-cert.txt
             apk-contents.txt

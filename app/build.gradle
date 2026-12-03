@@ -7,8 +7,8 @@ android {
         applicationId 'org.andromining.mobile'
         minSdk 28
         targetSdk 35
-        versionCode 619
-        versionName '1.1-preview6'
+        versionCode 620
+        versionName '1.1-preview7'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {

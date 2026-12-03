@@ -67,14 +67,13 @@ public class MainActivity extends AppCompatActivity {
     private com.google.android.material.floatingactionbutton.FloatingActionButton copyFab;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
-    private int logFabMargin=16;
+    private int logFabMargin=12;
     private androidx.activity.OnBackPressedCallback copyBack;
     private static final Typeface UI_FONT=Typeface.create("sans-serif-condensed",Typeface.NORMAL);
     private static final Typeface UI_BOLD=Typeface.create("sans-serif-condensed",Typeface.BOLD);
     private NavigationRailView rail;
     private LinearLayout sidebar,wideMenu;
-    private TextView pageTitle,pageSubtitle,sideWord;
-    private ImageView mobileLogo;
+    private TextView pageTitle,sideWord;
     private final MaterialButton[] sideItems=new MaterialButton[3];
     private boolean expandedNav=false;
     private boolean wideNav=false, editingIme=false;
@@ -103,7 +102,8 @@ public class MainActivity extends AppCompatActivity {
     private static final int IMPORT_PAYLOAD_REQUEST=6001;
     
     private ScrollView logScroll;
-    private boolean followLog=true;
+    private boolean followLog=true,logFingerDown=false,logTailLayoutPending=false;
+    private int logTailGeneration=0;
     private final Object logLock=new Object();
     private volatile File logSession;
     private File pendingExportSession;
@@ -235,7 +235,6 @@ public class MainActivity extends AppCompatActivity {
     }
     private void changePageHeading(int id){
         if(pageTitle!=null)pageTitle.setText(id==1?"实时概览":id==2?"计算配置":"运行日志");
-        if(pageSubtitle!=null)pageSubtitle.setText(id==1?"性能监控与设备状态":id==2?"连接参数与算法载荷":"会话记录与故障诊断");
         for(int i=0;i<sideItems.length;i++){MaterialButton item=sideItems[i];if(item==null)continue;boolean checked=i+1==id;item.setSelected(checked);item.setBackgroundTintList(ColorStateList.valueOf(checked?0xff284b46:0xff17212d));item.setTextColor(checked?0xffb4f0df:0xffa6b4c4);item.setIconTint(ColorStateList.valueOf(checked?0xffb4f0df:0xffa6b4c4));}
     }
     private void showAppVersion(){
@@ -414,8 +413,44 @@ public class MainActivity extends AppCompatActivity {
         copyFab.setVisibility(View.VISIBLE);if(copyBack!=null)copyBack.setEnabled(false);
         if(logFrame.isShown())copyFab.requestFocus();
     }
+    // Keep the exact rendered snapshot while the reader is above the bottom.
+    // The disk log and bounded ingestion buffers continue to receive every line.
+    private boolean logAtBottom(){
+        if(logScroll==null||logScroll.getChildCount()==0)return true;
+        View child=logScroll.getChildAt(0);
+        return child.getBottom()-(logScroll.getScrollY()+logScroll.getHeight()-logScroll.getPaddingBottom())<=dp(3);
+    }
+    private void handleLogScroll(int y,int oldY){
+        if(logTailLayoutPending||!logScroll.isShown()||y==oldY)return;
+        if(logAtBottom()){
+            boolean resumed=!followLog;followLog=true;
+            if(resumed&&!logFingerDown)logScroll.post(()->refreshLog(false));
+        }else if(y<oldY){followLog=false;}
+    }
+    private void finishLogGesture(){
+        logFingerDown=false;
+        if(!logAtBottom())followLog=false;
+        else{followLog=true;logScroll.post(()->refreshLog(false));}
+    }
+    private void scrollLatestAfterLayout(){
+        final int epoch=++logTailGeneration;logTailLayoutPending=true;
+        android.view.ViewTreeObserver observer=logScroll.getViewTreeObserver();
+        observer.addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+                android.view.ViewTreeObserver current=logScroll.getViewTreeObserver();
+                if(current.isAlive())current.removeOnPreDrawListener(this);
+                if(epoch!=logTailGeneration)return true;
+                if(followLog&&!logFingerDown&&logScroll.isShown()&&logScroll.getChildCount()>0){
+                    int bottom=logScroll.getChildAt(0).getBottom()-logScroll.getHeight()+logScroll.getPaddingBottom();
+                    logScroll.scrollTo(0,Math.max(0,bottom));
+                }
+                logTailLayoutPending=false;return true;
+            }
+        });
+        logScroll.invalidate();
+    }
     private void selectLogMode(int mode){
-        logMode=mode;
+        logMode=mode;followLog=true;
         for(MaterialButton button:logFilters){boolean selected=((Integer)button.getTag())==mode;button.setChecked(selected);button.setBackgroundTintList(ColorStateList.valueOf(selected?0xff284b46:0xff1a2330));button.setTextColor(selected?0xffa9e9d8:0xffdce6f1);}
         refreshLog(true);
     }
@@ -440,7 +475,6 @@ public class MainActivity extends AppCompatActivity {
         rail.setVisibility(wideNav&&!expandedNav?View.VISIBLE:View.GONE);
         wideMenu.setVisibility(expandedNav?View.VISIBLE:View.GONE);
         sideWord.setVisibility(expandedNav?View.VISIBLE:View.GONE);
-        mobileLogo.setVisibility(wideNav?View.GONE:View.VISIBLE);
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -463,12 +497,10 @@ public class MainActivity extends AppCompatActivity {
         rail=new NavigationRailView(this);rail.setBackgroundColor(0xff17212d);sidebar.addView(rail,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout workspace=vertical(0);body.addView(workspace,new LinearLayout.LayoutParams(0,-1,1));
         LinearLayout toolbar=horizontal();toolbar.setPadding(dp(24),0,dp(24),0);
-        mobileLogo=brandLogo(38);toolbar.addView(mobileLogo);mobileLogo.setOnLongClickListener(v->{showAppVersion();return true;});
-        LinearLayout brand=vertical(0);LinearLayout.LayoutParams brandP=new LinearLayout.LayoutParams(0,-2,1);brandP.setMarginStart(dp(12));toolbar.addView(brand,brandP);
-        pageTitle=text("实时概览",26);pageTitle.setTypeface(Typeface.create(UI_FONT,500,false));add(brand,pageTitle,0);
-        pageSubtitle=muted("性能监控与设备状态",12);add(brand,pageSubtitle,3);
+        LinearLayout brand=vertical(0);LinearLayout.LayoutParams brandP=new LinearLayout.LayoutParams(0,-2,1);toolbar.addView(brand,brandP);
+        pageTitle=text("实时概览",26);pageTitle.setTypeface(Typeface.create(UI_FONT,500,false));add(brand,pageTitle,0);pageTitle.setOnLongClickListener(v->{showAppVersion();return true;});
         toolbarStatus=text("○  未运行",12);toolbarStatus.setPadding(dp(12),dp(8),dp(12),dp(8));toolbarStatus.setBackground(panel(0xff222f3c,14));toolbar.addView(toolbarStatus,new LinearLayout.LayoutParams(-2,-2));
-        workspace.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(80)));
+        workspace.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         FrameLayout frame=new FrameLayout(this);workspace.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout home=vertical(16),settings=vertical(16),logs=vertical(16);
         LinearLayout homeLeft=vertical(0),homeRight=vertical(0),settingsLeft=vertical(0),settingsRight=vertical(0);
@@ -580,45 +612,51 @@ public class MainActivity extends AppCompatActivity {
         try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
         showPayload();
 
-        // One surface: search, three filters, and the actual log output.
-        LinearLayout logPanel=vertical(12);logPanel.setBackground(panel(0xff182431,20));
+        // Page-level controls: search above the reader, filters and FAB below.
+        LinearLayout logPanel=vertical(8);logPanel.setBackground(panel(0xff182431,20));
         logs.addView(logPanel,new LinearLayout.LayoutParams(-1,0,1));
         EditText search=field(logPanel,"搜索日志",android.text.InputType.TYPE_CLASS_TEXT);
-        setRowGap(logPanel.getChildAt(0),0);
+        setRowGap(logPanel.getChildAt(0),0);search.setTextSize(13);
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){logQuery=s.toString().toLowerCase(Locale.ROOT);refreshLog(true);}
+            public void onTextChanged(CharSequence s,int start,int before,int count){logQuery=s.toString().toLowerCase(Locale.ROOT);followLog=true;refreshLog(true);}
             public void afterTextChanged(android.text.Editable e){}
         });
-        LinearLayout filterRow=horizontal();add(logPanel,filterRow,8);
-        String[] modes={"精简","完整缓冲","摘要"};
-        for(int i=0;i<modes.length;i++){
-            final int mode=i;MaterialButton filter=action(modes[i],true);filter.setTag(mode);filter.setCheckable(true);
-            filter.setMinWidth(0);filter.setMinimumWidth(0);filter.setPaddingRelative(dp(4),0,dp(4),0);
-            filter.setTextSize(13);filter.setSingleLine(true);logFilters.add(filter);
-            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,dp(48),1);if(i>0)fp.setMarginStart(dp(8));filterRow.addView(filter,fp);
-            filter.setOnClickListener(v->selectLogMode(mode));
-        }
-        separator(logPanel,8);
-        LinearLayout termHeader=horizontal();add(logPanel,termHeader,0);
-        TextView termHint=muted("日志输出 · 最近 600 条",12);termHeader.addView(termHint,new LinearLayout.LayoutParams(0,-2,1));
-        com.google.android.material.materialswitch.MaterialSwitch follow=new com.google.android.material.materialswitch.MaterialSwitch(this);
-        follow.setText("自动滚动");follow.setTypeface(UI_FONT);follow.setTextSize(12);follow.setMinHeight(dp(48));follow.setChecked(true);
-        follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;if(checked)refreshLog(true);});trailing(termHeader,follow,8);
         LinearLayout logBody=new LinearLayout(this);logBody.setOrientation(LinearLayout.HORIZONTAL);
-        logPanel.addView(logBody,new LinearLayout.LayoutParams(-1,0,1));
-        logScroll=new ScrollView(this);logScroll.setFillViewport(true);logScroll.setBackground(panel(0xff151e29,12));
+        LinearLayout.LayoutParams logBodyP=new LinearLayout.LayoutParams(-1,0,1);logBodyP.topMargin=dp(6);logPanel.addView(logBody,logBodyP);
+        logScroll=new ScrollView(this){
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
+                int action=e.getActionMasked();
+                if(action==android.view.MotionEvent.ACTION_DOWN){logFingerDown=true;}
+                boolean handled=super.dispatchTouchEvent(e);
+                if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)finishLogGesture();
+                return handled;
+            }
+        };
+        logScroll.setFillViewport(true);logScroll.setBackground(panel(0xff151e29,12));
+        logScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->handleLogScroll(y,oldY));
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
-        log=text("暂无运行日志",13);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(3),1f);
-        log.setPadding(dp(10),dp(12),dp(10),dp(84));logScroll.addView(log);
+        log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
+        log.setPadding(dp(8),dp(8),dp(8),dp(8));logScroll.addView(log);
         LinearLayout logTools=vertical(12);logTools.setBackground(panel(0xff202d3b,12));
         add(logTools,heading("会话诊断"),0);separator(logTools,8);
         LinearLayout passRow=new LinearLayout(this);add(logTools,passRow,8);passCount=metric(passRow,"通过记录");
         LinearLayout sumRow=new LinearLayout(this);add(logTools,sumRow,8);summaryCount=metric(sumRow,"摘要记录");
         LinearLayout issueRow=new LinearLayout(this);add(logTools,issueRow,8);issueCount=metric(issueRow,"警告 / 错误");
-        // Retain warning inspection without a fourth permanent filter on compact screens.
         issueRow.setOnClickListener(v->showWarningLog());
         LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(200),-2);toolsP.setMarginStart(dp(12));logBody.addView(logTools,toolsP);
+        // This footer sits OUTSIDE the reader card. The trailing 68dp slot is reserved
+        // for the page-level copy FAB so it cannot cover any log or filter.
+        LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);logs.addView(filterRow,footerP);
+        filterRow.setPaddingRelative(0,0,dp(68),0);
+        String[] modes={"精简","完整缓冲","摘要"};
+        for(int i=0;i<modes.length;i++){
+            final int mode=i;MaterialButton filter=action(modes[i],true);filter.setTag(mode);filter.setCheckable(true);
+            filter.setMinWidth(0);filter.setMinimumWidth(0);filter.setPaddingRelative(dp(4),0,dp(4),0);
+            filter.setTextSize(12);filter.setSingleLine(true);logFilters.add(filter);
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,dp(48),1);if(i>0)fp.setMarginStart(dp(6));filterRow.addView(filter,fp);
+            filter.setOnClickListener(v->selectLogMode(mode));
+        }
         selectLogMode(0);
         copyFab=newLogFab(R.drawable.ic_copy_menu,"复制与导出");
         logFrame.addView(copyFab,logFabParams());
@@ -635,12 +673,14 @@ public class MainActivity extends AppCompatActivity {
         rail.getMenu().add(0,1,0,"概览").setIcon(R.drawable.ic_dashboard);
         rail.getMenu().add(0,2,1,"配置").setIcon(R.drawable.ic_settings);
         rail.getMenu().add(0,3,2,"日志").setIcon(R.drawable.ic_log);
-        root.addView(navigation,new LinearLayout.LayoutParams(-1,-2));config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
+        navigation.setLabelVisibilityMode(com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_UNLABELED);
+        navigation.setItemIconSize(dp(24));navigation.setMinimumHeight(dp(56));navigation.setPadding(0,0,0,0);
+        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(56)));config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
             int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
             homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);closeCopyMenu();logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);
-            if(id==3){lastOverviewUi=0;refreshOverview();refreshLog(true);}return true;
+            if(id==3){lastOverviewUi=0;refreshOverview();refreshLog(true);}else{logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;}return true;
         };
         navigation.setOnItemSelectedListener(listener);rail.setOnItemSelectedListener(listener);setupWideMenu();
         ColorStateList navColors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffaab8ca});
@@ -656,12 +696,12 @@ public class MainActivity extends AppCompatActivity {
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
-            int pad=dp(expanded?24:16);home.setPadding(pad,0,pad,dp(96));settings.setPadding(pad,0,pad,pad);logs.setPadding(pad,0,pad,pad);
-            toolbar.setPadding(pad,0,pad,0);brandP.setMarginStart(wideNav?0:dp(12));brand.setLayoutParams(brandP);pageTitle.setTextSize(expanded?26:22);
+            int pad=dp(expanded?24:16);home.setPadding(pad,0,pad,dp(96));settings.setPadding(pad,0,pad,pad);int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,logPad);
+            toolbar.setPadding(pad,0,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56);toolbar.requestLayout();
             fabP.setMarginEnd(pad);fabP.bottomMargin=pad;miningFab.setLayoutParams(fabP);
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
-            logPanel.setPadding(dp(expanded?16:12),dp(expanded?16:12),dp(expanded?16:12),dp(12));
-            logFabMargin=pad;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
+            logPanel.setPadding(dp(expanded?12:8),dp(expanded?12:8),dp(expanded?12:8),dp(8));
+            logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
             boolean headerWide=widthDp>=1200;rateHeader.setOrientation(headerWide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);rateHeader.setGravity(Gravity.CENTER_VERTICAL);rateCaption.setLayoutParams(headerWide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
             chart.getLayoutParams().height=dp(expanded?216:180);chart.requestLayout();
         });
@@ -756,7 +796,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview6 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview7 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -839,7 +879,7 @@ public class MainActivity extends AppCompatActivity {
         if(log==null)return;
         String display=null,bench="";
         synchronized(logLock){
-            if(logScroll.isShown()&&(force||followLog)&& (force||shownRevision!=logRevision)){
+            if(logScroll.isShown()&&followLog&&!logFingerDown&&(force||!logTailLayoutPending)&&(force||shownRevision!=logRevision)){
                 display=(logMode==1||logMode==3?logTail:logMode==2?summaryTail:displayTail).toString();
                 shownRevision=logRevision;
             }
@@ -866,7 +906,7 @@ public class MainActivity extends AppCompatActivity {
                 styled.setSpan(new android.text.style.ForegroundColorSpan(tone),bodyStart,styled.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             log.setText(styled.length()==0?(logQuery.isEmpty()?"暂无日志 · 启动计算后显示实时输出":"未找到匹配的日志"):styled);
-            if(followLog)logScroll.post(()->{if(followLog&&logScroll.isShown())logScroll.fullScroll(View.FOCUS_DOWN);});
+            scrollLatestAfterLayout();
         }
         if(diagnostic&&!bench.isEmpty()){
             Matcher m=benchRate.matcher(bench);
@@ -875,7 +915,7 @@ public class MainActivity extends AppCompatActivity {
     }
     private void resetLog(){
         synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";sessionPasses=sessionSummaries=sessionIssues=0;eventRaw.clear();eventLabels.clear();++logRevision;shownRevision=-1;}
-        log.setText("");resetMetrics();lastOverviewRevision=-1;
+        followLog=true;logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;log.setText("");resetMetrics();lastOverviewRevision=-1;
     }
     private void showPayload(){
         PayloadStore.Payload p=chosen;
@@ -998,7 +1038,7 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview6 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview7 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         resetLog();chart.reset();rate.setText("— T/s");details.setText("等待统计数据");
         runExtreme=extremeMode;extremeToken="";
