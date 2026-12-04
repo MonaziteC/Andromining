@@ -651,7 +651,7 @@ public class MainActivity extends AppCompatActivity {
         add(runCard,muted("熄屏 / 后台持续计算。挖矿界面自动常亮，通知栏和应用内均可停止。",13),4);
         extremeSwitch.setOnCheckedChangeListener((v,checked)->{
             if(changingExtreme)return;
-            if(running||engineBusy.get()||ExtremeSession.read(this)!=null){setExtremeChecked(runExtreme);return;}
+            if(running||engineBusy.get()||ExtremeSession.read(this)!=null){setExtremeChecked(extremeMode);return;}
             if(!checked){extremeMode=false;return;}
             setExtremeChecked(false);
             new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("极限模式：高温与设备损耗警告")
@@ -1350,7 +1350,7 @@ public class MainActivity extends AppCompatActivity {
     // activity is visible. Never wake the display or defeat manual locking.
     // The foreground mining service owns its independent partial wake lock.
     private void updateMiningScreen(){
-        if(running&&monitorVisible&&bridgeTask==null)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(running&&monitorVisible)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     @Override protected void onStart(){
