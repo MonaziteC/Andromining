@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".LabBridgeReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="org.andromining.mobile.LAB_COMMAND" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
