@@ -28,6 +28,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.ServiceConnection;
 import android.content.ComponentName;
 import android.content.Context;
@@ -103,6 +104,10 @@ public class MainActivity extends AppCompatActivity {
     private volatile boolean runExtreme=false;
     private volatile String extremeToken="";
     private volatile PayloadStore.Payload chosen;
+    private boolean labPayloadPreferenceRegistered=false;
+    private final SharedPreferences.OnSharedPreferenceChangeListener labPayloadPreferenceListener=(preferences,key)->{
+        if("payload".equals(key))syncLabPayloadSelection();
+    };
     private final AtomicBoolean engineBusy=new AtomicBoolean(false),importBusy=new AtomicBoolean(false);
     private static final int IMPORT_PAYLOAD_REQUEST=6001;
     
@@ -972,6 +977,12 @@ public class MainActivity extends AppCompatActivity {
         synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";sessionPasses=sessionSummaries=sessionIssues=0;eventRaw.clear();eventLabels.clear();++logRevision;shownRevision=-1;}
         followLog=true;logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;log.setText("");resetMetrics();lastOverviewRevision=-1;
     }
+    private void syncLabPayloadSelection(){
+        if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)return;
+        String selected=getPreferences(0).getString("payload","");
+        if(selected.isEmpty()||(chosen!=null&&selected.equals(chosen.dir.getName())))return;
+        for(PayloadStore.Payload item:PayloadStore.list(this))if(selected.equals(item.dir.getName())){chosen=item;showPayload();return;}
+    }
     private void showPayload(){
         PayloadStore.Payload p=chosen;
         String message=p==null?"未选择载荷":p.title()+" · "+p.unit;
@@ -1209,13 +1220,24 @@ public class MainActivity extends AppCompatActivity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     @Override protected void onStart(){
-        super.onStart();monitorVisible=true;++monitorEpoch;
+        super.onStart();
+        if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&!labPayloadPreferenceRegistered){
+            SharedPreferences preferences=getPreferences(0);
+            preferences.registerOnSharedPreferenceChangeListener(labPayloadPreferenceListener);
+            labPayloadPreferenceRegistered=true;
+            syncLabPayloadSelection();
+        }
+        monitorVisible=true;++monitorEpoch;
         ui.removeCallbacks(monitorTick);ui.post(monitorTick);
         if(running&&runExtreme){ui.removeCallbacks(ticker);ui.post(ticker);ui.removeCallbacks(logRefresh);ui.post(logRefresh);}
         else if(!running)restoreExtreme();
         updateMiningScreen();
     }
     @Override protected void onStop(){
+        if(labPayloadPreferenceRegistered){
+            getPreferences(0).unregisterOnSharedPreferenceChangeListener(labPayloadPreferenceListener);
+            labPayloadPreferenceRegistered=false;
+        }
         monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
         if(running&&runExtreme){ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
         else if(running)halt("离开界面，已停止");
