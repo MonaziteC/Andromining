@@ -28,7 +28,6 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.ServiceConnection;
 import android.content.ComponentName;
 import android.content.Context;
@@ -99,15 +98,18 @@ public class MainActivity extends AppCompatActivity {
     private String logQuery="";
     private TextView payloadLabel,engine;
     private Button importPayload,selectPayload;
-    private com.google.android.material.materialswitch.MaterialSwitch extremeSwitch;
+    private com.google.android.material.materialswitch.MaterialSwitch extremeSwitch,debugSwitch;
+    private AutoLabBridge bridge;
+    private TextView debugStatus;
+    private MaterialButton debugPair;
+    private String bridgeTask;
+    private boolean changingDebug=false,bridgeUnsafe=false;
+    private volatile boolean bridgeWriterSafe=true;
+    private volatile String bridgeStopReason="";
     private boolean extremeMode=false,changingExtreme=false;
     private volatile boolean runExtreme=false;
     private volatile String extremeToken="";
     private volatile PayloadStore.Payload chosen;
-    private boolean labPayloadPreferenceRegistered=false;
-    private final SharedPreferences.OnSharedPreferenceChangeListener labPayloadPreferenceListener=(preferences,key)->{
-        if("payload".equals(key))syncLabPayloadSelection();
-    };
     private final AtomicBoolean engineBusy=new AtomicBoolean(false),importBusy=new AtomicBoolean(false);
     private static final int IMPORT_PAYLOAD_REQUEST=6001;
     
@@ -483,10 +485,10 @@ public class MainActivity extends AppCompatActivity {
     private void syncFab(){
         if(miningFab==null)return;
         boolean stopping=!running&&engineBusy.get();
-        miningFab.setEnabled(running||(!stopping&&!importBusy.get()));
+        miningFab.setEnabled(running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null)));
         miningFab.setText(running?"停止挖矿":stopping?"停止中…":importBusy.get()?"导入中…":"开始挖矿");
         miningFab.setIconResource(running?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining);
-        miningFab.setContentDescription(miningFab.getText());lastOverviewUi=0;refreshOverview();
+        miningFab.setContentDescription(miningFab.getText());lastOverviewUi=0;refreshOverview();refreshBridgeUi();
     }
     private void columns(LinearLayout row,LinearLayout left,LinearLayout right,boolean expanded){
         row.setOrientation(expanded?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
@@ -646,6 +648,30 @@ public class MainActivity extends AppCompatActivity {
                     extremeMode=true;setExtremeChecked(true);
                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7502);
+                }).show();
+        });
+        separator(runCard,10);
+        bridge=new AutoLabBridge(this,(id,file)->ui.post(()->acceptBridgeTask(id,file)));
+        debugSwitch=new com.google.android.material.materialswitch.MaterialSwitch(this);
+        debugSwitch.setText("调试模式");debugSwitch.setMinHeight(dp(48));add(runCard,debugSwitch,0);
+        add(runCard,muted("通过已授权 ADB 自动导入 AMP、启动挖矿并回传完整日志。",13),4);
+        debugStatus=muted("已关闭",12);add(runCard,debugStatus,6);
+        debugPair=action("复制连接令牌",true);add(runCard,debugPair,8);debugPair.setVisibility(View.GONE);
+        debugPair.setOnClickListener(v->{String token=bridge.token();if(token.isEmpty())return;
+            ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip=ClipData.newPlainText("AutoLab token",token);
+            if(Build.VERSION.SDK_INT>=33){android.os.PersistableBundle extras=new android.os.PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);}
+            c.setPrimaryClip(clip);Toast.makeText(this,"令牌已复制，仅提供给可信电脑",Toast.LENGTH_SHORT).show();});
+        debugSwitch.setOnCheckedChangeListener((v,checked)->{
+            if(changingDebug)return;
+            if(running||engineBusy.get()||importBusy.get()||bridge.busy()||bridgeUnsafe){setDebugChecked(bridge.enabled());return;}
+            if(!checked){bridge.close();refreshBridgeUi();return;}
+            setDebugChecked(false);
+            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("启用 ADB 调试模式")
+                .setMessage("允许持有本次随机令牌的已授权 ADB 主机安装可信 AMP 并启动挖矿。载荷包含原生代码；请勿将令牌或 ADB 授权交给不可信设备。关闭模式或退出应用后需要重新授权。")
+                .setNegativeButton("取消",null).setPositiveButton("启用",(d,w)->{
+                    try{bridge.open();setDebugChecked(true);}catch(IOException e){Toast.makeText(this,"调试桥启动失败："+e.getMessage(),Toast.LENGTH_LONG).show();}
+                    refreshBridgeUi();
                 }).show();
         });
         MaterialButton save=action("保存配置",false);LinearLayout.LayoutParams saveP=new LinearLayout.LayoutParams(-2,-2);saveP.gravity=Gravity.END;saveP.topMargin=dp(16);form.addView(save,saveP);save.setOnClickListener(v->{getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();hideEditorKeyboard();root.requestFocus();Toast.makeText(this,"配置已保存",Toast.LENGTH_SHORT).show();lastOverviewUi=0;refreshOverview();});
@@ -856,7 +882,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview7 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview9 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -914,7 +940,7 @@ public class MainActivity extends AppCompatActivity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==IMPORT_PAYLOAD_REQUEST){
-            if(result!=RESULT_OK||data==null||data.getData()==null||running||engineBusy.get()||!importBusy.compareAndSet(false,true))return;
+            if(result!=RESULT_OK||data==null||data.getData()==null||running||engineBusy.get()||bridgeUnsafe||(bridge!=null&&bridge.busy())||!importBusy.compareAndSet(false,true))return;
             final android.net.Uri uri=data.getData();
             importPayload.setEnabled(false);syncFab();selectPayload.setEnabled(false);
             new Thread(()->{
@@ -977,12 +1003,6 @@ public class MainActivity extends AppCompatActivity {
         synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";sessionPasses=sessionSummaries=sessionIssues=0;eventRaw.clear();eventLabels.clear();++logRevision;shownRevision=-1;}
         followLog=true;logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;log.setText("");resetMetrics();lastOverviewRevision=-1;
     }
-    private void syncLabPayloadSelection(){
-        if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)return;
-        String selected=getPreferences(0).getString("payload","");
-        if(selected.isEmpty()||(chosen!=null&&selected.equals(chosen.dir.getName())))return;
-        for(PayloadStore.Payload item:PayloadStore.list(this))if(selected.equals(item.dir.getName())){chosen=item;showPayload();return;}
-    }
     private void showPayload(){
         PayloadStore.Payload p=chosen;
         String message=p==null?"未选择载荷":p.title()+" · "+p.unit;
@@ -996,11 +1016,48 @@ public class MainActivity extends AppCompatActivity {
         rate.setText("— T/s");chart.reset();resetMetrics();refreshOverview();
     }
     private String unit(){PayloadStore.Payload p=chosen;return p==null?"":p.unit;}
+    private void setDebugChecked(boolean value){changingDebug=true;debugSwitch.setChecked(value);changingDebug=false;}
+    private void refreshBridgeUi(){
+        if(debugSwitch==null||bridge==null)return;
+        boolean idle=!running&&!engineBusy.get()&&!importBusy.get()&&!bridge.busy()&&!bridgeUnsafe;
+        debugSwitch.setEnabled(idle);debugPair.setVisibility(bridge.enabled()?View.VISIBLE:View.GONE);
+        debugStatus.setText(bridgeUnsafe?"引擎退出未确认；请重启应用后检查":!bridge.enabled()?"已关闭":bridge.busy()?"任务处理中 · "+bridge.activeId():"等待 ADB 载荷 · 协议 1.0");
+    }
+    private void acceptBridgeTask(String id,File amp){
+        if(isDestroyed()||!monitorVisible||!bridge.enabled()||running||engineBusy.get()||bridgeUnsafe||ExtremeSession.read(this)!=null||!importBusy.compareAndSet(false,true)){
+            amp.delete();bridge.fail(id,"APP_BUSY_OR_NOT_VISIBLE");if(!isDestroyed())syncFab();return;
+        }
+        bridgeTask=id;bridge.phase(id,"IMPORTING");importPayload.setEnabled(false);selectPayload.setEnabled(false);syncFab();
+        new Thread(()->{
+            PayloadStore.Payload result=null;String error=null;
+            try(InputStream in=new FileInputStream(amp)){
+                result=PayloadStore.install(this,in);
+                if(result.compatibility()!=null)throw new IOException(result.compatibility());
+                result.verify();
+            }catch(Exception e){error=e.toString();}
+            finally{amp.delete();}
+            final PayloadStore.Payload installed=result;final String failure=error;
+            ui.post(()->{
+                importBusy.set(false);
+                if(failure!=null||isDestroyed()||!monitorVisible||!bridge.enabled()){
+                    bridge.fail(id,failure==null?"APP_NOT_VISIBLE":failure);bridgeTask=null;
+                    if(!isDestroyed()){importPayload.setEnabled(true);selectPayload.setEnabled(true);syncFab();}return;
+                }
+                chosen=installed;showPayload();bridge.phase(id,"STARTING");begin();
+                if(!running){
+                    String why=state.getText().toString();
+                    if(pool.getError()!=null)why=pool.getError().toString();
+                    if(wallet.getError()!=null)why=wallet.getError().toString();
+                    bridge.fail(id,"START_REJECTED: "+why);bridgeTask=null;importPayload.setEnabled(true);selectPayload.setEnabled(true);syncFab();
+                }
+            });
+        },"autolab-import").start();
+    }
     private void setExtremeChecked(boolean value){
         changingExtreme=true;extremeSwitch.setChecked(value);changingExtreme=false;
     }
     private boolean managementBlocked(){
-        if(running||engineBusy.get()||importBusy.get()||ExtremeSession.read(this)!=null){
+        if(running||engineBusy.get()||importBusy.get()||bridgeUnsafe||(bridge!=null&&bridge.busy())||ExtremeSession.read(this)!=null){
             Toast.makeText(this,"请先停止挖矿或等待当前操作完成",Toast.LENGTH_SHORT).show();return true;
         }
         return false;
@@ -1065,20 +1122,37 @@ public class MainActivity extends AppCompatActivity {
         }
     }
     private void launchObserver(PayloadStore.Payload p,String endpoint,String address,int api,int run,File session,boolean attach,boolean resume,String token){
+        final String task=bridgeTask;
         new Thread(()->{
+            int rc=-1;String reason="引擎已退出";
             try{
+                if(attach&&task!=null)bridgeWriterSafe=false;
                 if(!attach)p.verify();
-                if(!current(run))return;
-                int rc=runNativeService(p,endpoint,address,api,run,session,attach,resume,token);
+                if(current(run))rc=runNativeService(p,endpoint,address,api,run,session,attach,resume,token);
+                reason="引擎已退出，代码 "+rc;
                 postLog(run,"载荷引擎退出: "+rc);
-                ui.post(()->{if(current(run))halt("引擎已退出，代码 "+rc);});
-            }catch(Exception e){postLog(run,"载荷失败: "+e);ui.post(()->{if(current(run))halt("载荷启动失败: "+e.getMessage());});}
-            finally{engineBusy.set(false);ui.post(()->{if(!running&&!isDestroyed()){syncFab();importPayload.setEnabled(true);selectPayload.setEnabled(true);extremeSwitch.setEnabled(true);}});}
+            }catch(Exception e){reason="载荷启动失败: "+e.getMessage();postLog(run,"载荷失败: "+e);}
+            final int result=rc;final String terminal=reason;
+            ui.post(()->{
+                if(current(run))halt(terminal);
+                final String ended=bridgeStopReason.isEmpty()?terminal:bridgeStopReason;
+                if(task==null){engineBusy.set(false);if(!isDestroyed()&&!running){syncFab();importPayload.setEnabled(true);selectPayload.setEnabled(true);extremeSwitch.setEnabled(true);}return;}
+                bridge.phase(task,"FINALIZING");
+                final boolean sealed=bridgeWriterSafe;
+                if(!sealed)bridgeUnsafe=true;
+                new Thread(()->{
+                    bridge.finish(task,result,ended,sealed,out->writeFullLog(session,out));
+                    ui.post(()->{
+                        bridgeTask=null;engineBusy.set(false);
+                        if(!isDestroyed()){syncFab();importPayload.setEnabled(!bridgeUnsafe);selectPayload.setEnabled(!bridgeUnsafe);extremeSwitch.setEnabled(!bridgeUnsafe);}
+                    });
+                },"autolab-finalize").start();
+            });
         },"payload-engine").start();
         ui.removeCallbacks(ticker);ui.post(ticker);ui.removeCallbacks(logRefresh);ui.post(logRefresh);
     }
     private void begin() {
-        if(running||engineBusy.get()||importBusy.get())return;
+        if(running||engineBusy.get()||importBusy.get()||bridgeUnsafe||(bridge!=null&&bridge.busy()&&bridgeTask==null))return;
         if(ExtremeSession.read(this)!=null){restoreExtreme();return;}
         if(extremeMode&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             state.setText("极限模式需要通知权限，以保留通知栏停止入口");
@@ -1104,8 +1178,10 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview7 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview9 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
+        if(bridge!=null&&bridge.enabled()&&bridgeTask==null){bridgeTask=bridge.claimManual();if(bridgeTask==null){state.setText("调试桥有待处理任务，请稍后重试");return;}}
+        if(bridgeTask!=null){bridge.session(bridgeTask,session.getName());bridgeWriterSafe=true;bridgeStopReason="";}
         resetLog();chart.reset();rate.setText("— T/s");details.setText("等待统计数据");
         runExtreme=extremeMode;extremeToken="";
         if(runExtreme){
@@ -1115,9 +1191,9 @@ public class MainActivity extends AppCompatActivity {
                 Intent bg=new Intent(this,DspService.class).setAction(ExtremeSession.START)
                     .putExtra("token",s.token).putExtra("args",p.args(endpoint,address,port));
                 startForegroundService(bg);
-            }catch(Exception ex){ExtremeSession.clear(this,s.token);runExtreme=false;extremeToken="";state.setText("极限模式启动失败："+ex.getMessage());return;}
+            }catch(Exception ex){ExtremeSession.clear(this,s.token);runExtreme=false;extremeToken="";state.setText("极限模式启动失败："+ex.getMessage());if(bridgeTask!=null){bridge.fail(bridgeTask,state.getText().toString());bridgeTask=null;}return;}
         }
-        running=true;engineBusy.set(true);int run=++generation;syncFab();pool.setEnabled(false);wallet.setEnabled(false);importPayload.setEnabled(false);selectPayload.setEnabled(false);extremeSwitch.setEnabled(false);
+        running=true;engineBusy.set(true);int run=++generation;if(bridgeTask!=null)bridge.phase(bridgeTask,"RUNNING");syncFab();pool.setEnabled(false);wallet.setEnabled(false);importPayload.setEnabled(false);selectPayload.setEnabled(false);extremeSwitch.setEnabled(false);
         updateMiningScreen();state.setText("检测载荷…");
         launchObserver(p,endpoint,address,port,run,session,runExtreme,false,extremeToken);
     }
@@ -1143,20 +1219,26 @@ public class MainActivity extends AppCompatActivity {
         File logfile=new File(session,"engine.log");
         if(!logfile.isFile()&&!logfile.createNewFile())throw new IOException("Engine log unavailable");
         final String[] args=attach?null:p.args(endpoint,address,api);
+        final boolean tracked=bridgeTask!=null;
+        CountDownLatch writerDied=new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<IBinder> writer=new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicBoolean nativeFinished=new AtomicBoolean(false),requestSent=new AtomicBoolean(false);
+        if(tracked)bridgeWriterSafe=false;
         CountDownLatch done=new CountDownLatch(1);AtomicInteger exit=new AtomicInteger(-1);
         java.util.concurrent.atomic.AtomicReference<String> failure=new java.util.concurrent.atomic.AtomicReference<>("");
         Messenger response=new Messenger(new Handler(Looper.getMainLooper()){
-            @Override public void handleMessage(Message msg){if(msg.what==GpuService.FINISHED){exit.set(msg.arg1);failure.set(msg.getData().getString("error",""));done.countDown();}}
+            @Override public void handleMessage(Message msg){if(msg.what==GpuService.FINISHED){nativeFinished.set(true);exit.set(msg.arg1);failure.set(msg.getData().getString("error",""));done.countDown();}}
         });
         ServiceConnection conn=new ServiceConnection(){
             @Override public void onServiceConnected(ComponentName n,IBinder b){
+                if(tracked){writer.set(b);try{b.linkToDeath(()->writerDied.countDown(),0);}catch(RemoteException e){writerDied.countDown();}}
                 if(!current(run)){done.countDown();return;}
                 try{
                     Message req=Message.obtain(null,attach?GpuService.ATTACH:GpuService.START);Bundle payload=new Bundle();
                     if(attach)payload.putString("token",token);
                     else{payload.putStringArray("args",args);payload.putString("log",logfile.getAbsolutePath());payload.putString("payloadDir",p.dir.getAbsolutePath());}
                     req.setData(payload);req.replyTo=response;
-                    new Messenger(b).send(req);
+                    requestSent.set(true);new Messenger(b).send(req);
                 }catch(RemoteException e){failure.set("SERVICE_RPC: "+e);postLog(run,e.toString());done.countDown();}
             }
             @Override public void onServiceDisconnected(ComponentName n){failure.compareAndSet("","SERVICE_DIED: 原生进程异常退出，请查看最后一行日志");postLog(run,"载荷服务进程退出");done.countDown();}
@@ -1164,7 +1246,7 @@ public class MainActivity extends AppCompatActivity {
             @Override public void onNullBinding(ComponentName n){failure.compareAndSet("","NULL_BINDING");done.countDown();}
         };
         boolean bound=bindService(new Intent(this,DspService.class),conn,Context.BIND_AUTO_CREATE);
-        if(!bound){throw new IOException("SERVICE_BIND_FAILED");}
+        if(!bound){if(tracked&&!attach)bridgeWriterSafe=true;throw new IOException("SERVICE_BIND_FAILED");}
         final boolean bench=false;
         long deadline=android.os.SystemClock.elapsedRealtime()+240000,lastOutput=android.os.SystemClock.elapsedRealtime();boolean ready=false;
         try(RandomAccessFile logReader=new RandomAccessFile(logfile,"r")){
@@ -1183,7 +1265,19 @@ public class MainActivity extends AppCompatActivity {
             }
             if(current(run)&&!failure.get().isEmpty())throw new IOException(failure.get());
             return exit.get();
-        }finally{try{unbindService(conn);}catch(IllegalArgumentException ignored){}}
+        }finally{
+            // A forced stop may kill the service without FINISHED. Wait for binder death
+            // before reading the final on-disk log. A natural non-extreme return is also safe.
+            if(tracked&&attach&&!nativeFinished.get())stopService(new Intent(this,DspService.class));
+            try{unbindService(conn);}catch(IllegalArgumentException ignored){}
+            if(tracked){
+                IBinder b=writer.get();
+                if(!attach&&nativeFinished.get())bridgeWriterSafe=true;
+                else if(!attach&&!requestSent.get())bridgeWriterSafe=true;
+                else if(b!=null){try{bridgeWriterSafe=!b.isBinderAlive()||writerDied.await(12,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}}
+                // If a writer cannot be confirmed closed, return a marked partial log and block new launches.
+            }
+        }
     }
     private JSONObject summary(int api) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+api+"/summary").openConnection(java.net.Proxy.NO_PROXY);
@@ -1206,6 +1300,7 @@ public class MainActivity extends AppCompatActivity {
         } catch(Exception e){ ui.post(() -> { if(run==generation && running && epoch==attemptId && !backend.isEmpty()) state.setText("启动 "+backend+" / 等待本地统计 API"); }); }
     }
     private synchronized void halt(String reason) {
+        if(bridgeTask!=null&&running)bridgeStopReason=reason;
         synchronized(logLock){if(running){String stopLine="[APP] STOP "+reason;writeLogEvent(logSession,stopLine);addBounded(logTail,stopLine,LOG_LIMIT);addBounded(displayTail,stopLine,DISPLAY_LIMIT);indexLogLocked(stopLine);++logRevision;}}
         if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
         ++generation; ++attemptId; running=false; poolConnected=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
@@ -1220,24 +1315,13 @@ public class MainActivity extends AppCompatActivity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     @Override protected void onStart(){
-        super.onStart();
-        if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&!labPayloadPreferenceRegistered){
-            SharedPreferences preferences=getPreferences(0);
-            preferences.registerOnSharedPreferenceChangeListener(labPayloadPreferenceListener);
-            labPayloadPreferenceRegistered=true;
-            syncLabPayloadSelection();
-        }
-        monitorVisible=true;++monitorEpoch;
+        super.onStart();monitorVisible=true;++monitorEpoch;
         ui.removeCallbacks(monitorTick);ui.post(monitorTick);
         if(running&&runExtreme){ui.removeCallbacks(ticker);ui.post(ticker);ui.removeCallbacks(logRefresh);ui.post(logRefresh);}
         else if(!running)restoreExtreme();
         updateMiningScreen();
     }
     @Override protected void onStop(){
-        if(labPayloadPreferenceRegistered){
-            getPreferences(0).unregisterOnSharedPreferenceChangeListener(labPayloadPreferenceListener);
-            labPayloadPreferenceRegistered=false;
-        }
         monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
         if(running&&runExtreme){ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
         else if(running)halt("离开界面，已停止");
@@ -1245,8 +1329,9 @@ public class MainActivity extends AppCompatActivity {
     }
     @Override protected void onDestroy(){
         monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
-        if(running&&runExtreme){running=false;++generation;++attemptId;ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
+        if(running&&runExtreme&&bridgeTask==null){running=false;++generation;++attemptId;ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
         else if(running)halt("应用已关闭");
+        if(bridge!=null)bridge.close();
         updateMiningScreen();super.onDestroy();
     }
 }

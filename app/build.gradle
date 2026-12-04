@@ -7,13 +7,12 @@ android {
         applicationId 'org.andromining.mobile'
         minSdk 28
         targetSdk 35
-        versionCode 622
+        versionCode 623
         versionName '1.1-preview9'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
         debug {
-            applicationIdSuffix '.lab'
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

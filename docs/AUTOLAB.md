@@ -1,0 +1,17 @@
+# AutoLab Debug Bridge — protocol 1.0 (Preview 9)
+
+Available in the normal Universal app; no root, run-as, debuggable flag or external-storage grant required. Default OFF each Activity creation. Enable under Settings / Run settings, confirm trust, copy token. Use a trusted ADB host and keep the token private. Token rotates when enabled. No device TCP socket is opened: adb forward uses an Android localabstract socket, authenticated with a 256-bit random token. Other local apps cannot invoke actions without the token. Only trusted AMP code should be used; SHA256 checks transfer integrity, not publisher identity.
+
+Host: install Android platform-tools and Python 3. Connect USB or wireless ADB, authorize/pair and select the device. Set ANDROMINING_AUTOLAB_TOKEN in the host environment. Then:
+
+    python tools/autolab.py --serial DEVICE --id F46 path/to/Pearl.amp
+    python tools/autolab.py --serial DEVICE --id F46 --resume
+    python tools/autolab.py --serial DEVICE --status
+
+App must be open and configured with pool/wallet. No OFFLINE command. Import uses existing PayloadStore install/verify/compatibility, then normal begin(). Thermal protection and extreme mode settings are unchanged. New tasks never replace running tasks. Manual mining started while bridge is enabled is also tracked (manual-UUID). Task IDs must be unique. On ADB loss, the running task is unaffected; results remain in app-private storage. Resume by same ID; do not upload twice. Disabling bridge revokes token. Host script polls and retrieves full engine + app disk log, not the visible buffer. On killed native process, unflushed native buffers cannot be recovered; if writer termination cannot be confirmed, result is explicitly PARTIAL and further starts blocked until app restart. When Activity is destroyed during a bridge-tracked run, stop it even in extreme mode; ordinary extreme runs without bridge remain unchanged. If the app process itself is force-stopped, no guaranteed terminal result is available; inspect preserved session/status after reopening. No auto-restart of an interrupted run.
+
+Wire: adb forward tcp:0 localabstract:org.andromining.mobile.autolab. One request per connection. UTF-8 LF-delimited headers, binary payloads. AL1 TOKEN PING; AL1 TOKEN STATUS ID; AL1 TOKEN PUT ID BYTE_COUNT SHA256 (READY then exactly BYTE_COUNT bytes, OK ID); AL1 TOKEN GET ID (OK BYTE_COUNT then bytes). Status JSON states RECEIVING/QUEUED/IMPORTING/STARTING/RUNNING/FINALIZING/COMPLETED/FAILED/PARTIAL/EXPORT_ERROR. Result only readable after atomic publication and terminal state. Check log_complete, exit_code, reason; FAILED can still contain a complete log. No automatic retention deletion; clear app data only after retaining wanted logs.
+
+Build: same Universal package org.andromining.mobile, Preview 9, versionCode 623. Dots should build the pinned source using Gradle 8.13, JDK17, SDK 36.1, existing signing procedure. Do not embed AMP or change private algorithm repo. Validate USB/wireless, correct/incorrect token, repeated ID, wrong SHA, wrong architecture, automatic exit, manual stop, thermal stop, ADB disconnect/reconnect and both extreme mode states on real device. No signing key in source.
+
+Migration: this replaces the prior debug-only LAB_COMMAND receiver and .lab applicationId suffix. Do not use the old broadcast commands. This is an opt-in feature of the normal package. The existing build workflow remains manually runnable; this change uses [skip ci] for the requested Dots compilation handoff.
