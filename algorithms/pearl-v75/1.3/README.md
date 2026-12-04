@@ -17,14 +17,18 @@ The fixed path contains:
 
 Shorter tail requests are intentionally rejected by the P13 request guard. They are not redirected to P646 or P637. The startup lifecycle gate retains zero-target FULL, DELTA, forced-hit CPU XOR and invalidation checks; failure stops the path. The host continues normal proof and hit verification.
 
-## Source map
+## C/H source package
 
-- ../src/p569.c — shared HMX producer, P567 Stage and P568 Fold arithmetic.
-- ../src/p635_pipeline.inc — P635 early half-Fold and exact merge path.
-- ../src/p646_schedule.h — P646 logical mapping and ordered retirement.
-- ../src/p13_stage_prefetch.h — fixed P13 prefetch and every-eight-poll helpers.
+The versioned source snapshot is in `src/`:
 
-These are production algorithm source extracts, not the full native runtime. The runtime still provides worker state, HMX resource management, VTCM, RPC/transport, proof handling and internal helper definitions.
+- `src/p569.c` / `src/p569.h` — shared P558 HMX producer, P567 Stage and P568 Fold compute kernels.
+- `src/p635.c` / `src/p635.h` — P635 early half-Fold worker fragment and native-runtime integration contract.
+- `src/p646.h` — fixed P646 logical mapping and ordered-retirement helpers (header-only).
+- `src/p13.h` — P13 Preview3-A fixed request guard, Stage-prefetch policy, index prefetch and P669 M4 every-eight-poll helper cadence (header-only).
+
+`p635.c` is included by the native DSP worker translation unit after the runtime declarations listed in `p635.h`; it is not a standalone C file. `p13.h` must be included after the native runtime has declared `p14_state`, `HVX_Vector`, record offsets and the Hexagon `l2fetch` intrinsic. Its functions are `static inline` because that is how the production path is integrated; there is intentionally no fabricated `p13.c` translation unit. The versioned files are source snapshots; the shared files under `../src/` remain the common reference copies. Run `python3 algorithms/pearl-v75/tests/verify_source_snapshots.py` from the repository root to verify the versioned copies.
+
+This is a source-only algorithm snapshot, not a standalone native runtime, miner or AMP build tree.
 
 ## Comparison evidence and device run
 

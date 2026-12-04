@@ -15,13 +15,17 @@ P646 Pure is the fixed production form of the P646 V75 path. It retains the shar
 
 The P646 Pure source record states that the tested P646 DSP binary and worker pool were reused byte-for-byte from CI release 47165344337; only the Host side was rebuilt to remove forced-hit fixtures, the delta startup suite, diagnostic replay and live profiling. The source record also says the normal mining verification and fail-closed health check remain.
 
-## Source map
+## C/H source package
 
-- ../src/p569.c — shared HMX producer, P567 Stage and P568 Fold arithmetic.
-- ../src/p635_pipeline.inc — P635 early half-Fold and raw-slot release/merge path.
-- ../src/p646_schedule.h — fixed full32 logical mapping, activation guard and ordered-retirement helpers.
+The versioned source snapshot is in `src/`:
 
-These are source extracts from the production algorithm. The native runtime still supplies worker state, HMX resource management, VTCM layout, RPC/transport, proof handling and several internal helpers. This directory is not a standalone AMP build tree.
+- `src/p569.c` / `src/p569.h` — shared P558 HMX producer, P567 Stage and P568 Fold compute kernels.
+- `src/p635.c` / `src/p635.h` — P635 early half-Fold worker fragment and its native-runtime integration contract.
+- `src/p646.h` — P646 Pure activation guard, fixed Full32 logical permutation, Stage owner rotation and ordered-retirement helpers. This module is header-only in the production implementation.
+
+`p635.c` is included by the native DSP worker translation unit after the runtime declarations listed in `p635.h`; it is not a standalone C file and cannot be compiled independently. The P646 helpers are `static inline` by design. The versioned files are source snapshots; the shared files under `../src/` remain the common reference copies. Run `python3 algorithms/pearl-v75/tests/verify_source_snapshots.py` from the repository root to verify the versioned copies against those shared sources.
+
+This publication does not include the native runtime, Qualcomm SDK headers, VTCM allocator, worker pool, transport or proof implementation. It is not a standalone miner or AMP build tree.
 
 ## Device measurements
 
