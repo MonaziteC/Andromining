@@ -23,3 +23,32 @@ Snapdragon 8 Gen 1, four HVX contexts, 8192 KiB VTCM, initial Q6 1496 MHz, batch
 ## V79 / P569
 
 No P569 V79 device measurement is available. Do not substitute P559 measurements or theoretical values.
+
+## V75 1.2 — P646 Pure / 2026-12-03 device records
+
+Samsung Galaxy S24, Snapdragon 8 Gen 3 (SM8650), Hexagon v75, four HVX contexts, 8 MiB VTCM, batch 32, real mining mode. Two P646 Pure sessions are recorded:
+
+| Run | Samples | Elapsed | Peak local rate | Weighted local rate | Late-window rate |
+|---|---:|---:|---:|---:|---:|
+| First complete 32,768-attempt window | 31 | 16.063 s | 9.367727 TMAC/s | 8.761601 TMAC/s | not reported |
+| Extended P646 Pure run | 480 | 244.225 s | 8.499744 TMAC/s | 7.090715 TMAC/s | 6.982204 TMAC/s (last 20 samples) |
+
+The extended session accumulated 403,200 attempts. Its sensor log reached 96.2 °C on the NSP/HMX sensor and 95.4 °C on the HVX sensor. The first-window peak must not be represented as sustained throughput. The longer run is the more relevant thermal-duration record, but it is still a single device session rather than a controlled thermal study.
+
+## V75 1.3 — P13 Preview3-A / 2026-12-04 device record
+
+Samsung Galaxy S24, Snapdragon 8 Gen 3 (SM8650), Hexagon v75, four HVX contexts, 8 MiB VTCM, sampled Q6 1938 MHz, batch 32. The real mining snapshot contains 18 RATE512 samples, 19,808 attempts and 9.111647 seconds of completed-RPC intervals:
+
+| Metric | Observed |
+|---|---:|
+| Peak local rate | 10.384762 TMAC/s |
+| Elapsed-time-weighted local rate | 9.336920 TMAC/s |
+| Last four samples, weighted | 8.751951 TMAC/s |
+| Maximum HMX/NSP sensor | 95.0 °C |
+| Maximum HVX sensor | 90.0 °C |
+
+The P13 startup lifecycle gate passed in the recorded run. This is a roughly nine-second snapshot, not a 10–15 minute stability test. It does not establish a sustained 10.38 TMAC/s rate or accepted-share frequency.
+
+## Comparing V75 1.2 and 1.3
+
+Do not calculate a version-to-version percentage gain from the 1.2 extended run and the 1.3 short run: the sample durations and thermal histories are different. The Preview3-A equal-work comparison is reported separately in the V75 1.3 source note. All values above are local MAC/s accounting, not pool TH/s or profitability. Raw private logs, wallet identifiers, job headers and device identifiers are intentionally not included in this repository.

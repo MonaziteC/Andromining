@@ -4,7 +4,7 @@
 
 Andromining 是面向 Android 的模块化挖矿与异构计算项目。主程序与算法载荷解耦，APK 负责交互、载荷管理、会话控制、监控及日志，AMP 负责具体币种、计算后端及原生计算逻辑。
 
-**发布范围：** 当前公开完整 Android 应用源码（1.0.4）和已采纳的 Pearl V75 Release 1.1（P569）核心计算内核。完整原生运行时、可复现 AMP 构建树和正式 AMP 的公开分发仍待源码清理及第三方授权审查。实验版本及私有研发记录不公开。
+**发布范围：** 当前公开完整 Android 应用源码（1.0.4），以及 Pearl V75 1.1（P569）、1.2（P646 Pure）、1.3（P13 Preview3-A）算法源码快照。本次只公开算法源码片段与调度实现，不包含 AMP，也未执行编译。完整原生运行时和可复现 AMP 构建树仍待单独清理及第三方授权审查；实验版本、失败方案和私有研发记录不公开。
 
 ## 基本功能
 
@@ -19,7 +19,7 @@ Andromining 是面向 Android 的模块化挖矿与异构计算项目。主程�
 ## 使用方法
 
 1. 使用 Android 9（API 28）及以上的兼容 ARM64 手机，安装可信来源的 Andromining APK。应用本身不包含挖矿引擎。
-2. 骁龙 8 Gen 3（SM8650）用户在正式 AMP 获准公开分发后，下载 Pearl-V75-1.1.amp，在设置中选择“从存储导入 .amp”，随后选择载荷。
+2. 骁龙 8 Gen 3（SM8650）用户可导入已获批准且可信的 Pearl V75 AMP。仓库中的 1.2 和 1.3 是源码快照，不是 AMP 文件。
 3. 填写自己的 PRL 钱包地址和支持的矿池地址，保存配置。
 4. 在仪表盘启动挖矿；检查正确性验证、实时算力、温度、接受和拒绝数量。
 5. 如需提交问题，使用“导出完整 .log”；公开日志前删除钱包、设备标识及任务数据。
@@ -28,15 +28,7 @@ Andromining 是面向 Android 的模块化挖矿与异构计算项目。主程�
 
 ## 正式算法与实测
 
-| 组件 | Release 1.1 |
-|---|---|
-| 平台 | Snapdragon 8 Gen 3 / Hexagon v75 |
-| 生产路径 | P569：HMX Producer + P567 Stage + P568 Fold |
-| HVX 上下文 / VTCM | 4 / 8 MiB |
-| Batch | 32 |
-| 策略 | 固定算法，不运行候选自动择优 |
-
-Samsung Galaxy S24 上此前已采纳 P569 的实际运行记录：
+V75 1.1 P569 的既有实测：
 
 | 指标 | 数值 |
 |---|---:|
@@ -45,33 +37,34 @@ Samsung Galaxy S24 上此前已采纳 P569 的实际运行记录：
 | 同窗口 DSP 算力 | 8.867 TMAC/s |
 | 最后约 10 秒 | 7.150 TMAC/s |
 | 瞬时峰值 | 9.082 TMAC/s |
+| HMX 最高记录温度 | 95.4 °C |
 
-这些是本地计算吞吐，非矿池端算力或收益，不代表所有设备，也不属于新打包的 1.1 独立实测。此前等工作量 ABBA 验证相对上一生产路径取得端到端 +4.383%、DSP +2.229%。更完整的测量口径见 [BENCHMARKS](docs/BENCHMARKS.md)。
+V75 1.2 P646 Pure：首个 32,768-attempt 完整窗口峰值 9.368 T、加权 8.762 T；244.225 秒扩展测试加权 7.091 T，最后 20 个采样窗口 6.982 T，HMX/NSP 最高 96.2 °C。
+
+V75 1.3 P13：18 个采样窗口、9.112 秒，峰值 10.385 T、加权 9.337 T，最后四个采样窗口加权 8.752 T，HMX/NSP 最高 95 °C。该记录太短，不能证明长期稳定算力。
+
+这些均为本地 MAC/s，不是矿池端算力或收益。1.2 扩展测试与 1.3 短时测试不构成严格同条件版本对比。详细测试口径、温度与局限见 [BENCHMARKS](docs/BENCHMARKS.md)。
 
 ## P569 跨代平台
 
 | 平台 | 源码 | 发布状态 |
 |---|---|---|
 | 骁龙 8 Gen 1 / SM8450 / v69 | [V69](algorithms/pearl-v69/) | 1.1-preview1 已通过实机启动自检；短时实测，未记录接受 Share |
-| 骁龙 8 Gen 3 / SM8650 / v75 | [V75](algorithms/pearl-v75/) | 1.1 正式版，保持不变 |
+| 骁龙 8 Gen 3 / SM8650 / v75 | [V75](algorithms/pearl-v75/) | 1.1、1.2、1.3 算法源码快照；无 AMP 二进制 |
 | 骁龙 8 Gen 4（8 Elite）/ SM8750 / v79 | [V79](algorithms/pearl-v79/) | P569 公共源码编译目标；尚未完成编译及实机验证，不是正式 AMP |
 
-三平台共用原有公开 P569 核心，包含 HMX pair-plane、P567 Stage、P568 Fold，不引入私有实验算法。使用合法 Hexagon SDK 后执行 `bash algorithms/build-p569.sh v69`（也可用 `v75`、`v79`）编译独立内核对象，而非完整 AMP。V79 既有六线程 P559 运行时不代表 P569 已完成适配。
+V69/V79 使用公开 P569 核心；V75 1.2/1.3 在共享 P569 算术内核上增加 P635/P646/P13 调度源码片段，不包含实验候选算法。使用合法 Hexagon SDK 后执行 bash algorithms/build-p569.sh v69（也可用 v75、v79）编译独立 P569 内核对象，而非完整 AMP。V79 既有六线程 P559 运行时不代表 P569 已完成适配。
 
 ## 编译
 
-应用使用 JDK 17、Gradle 8.13、Android SDK 36.1。在仓库根目录执行：
+应用使用 JDK 17、Gradle 8.13、Android SDK 36.1。在仓库根目录执行 gradle --no-daemon assembleDebug。构建输出为 app/build/outputs/apk/debug/app-debug.apk，也可查看公开 Actions 的构建产物（含 SHA-256 与许可证）。不同签名的 APK 不能直接覆盖更新。
 
-```sh
-gradle --no-daemon assembleDebug
-```
-
-构建输出为 app/build/outputs/apk/debug/app-debug.apk，也可查看公开 Actions 的构建产物（含 SHA-256 与许可证）。不同签名的 APK 不能直接覆盖更新。正式算法核心的 SDK 编译及接口说明见 [算法目录](algorithms/pearl-v75/README.md)；当前仅提供内核，不是完整 AMP 构建树。
+算法方面，当前公开的是 P569 共享内核和 P646/P13 调度源码片段，不是完整 AMP 构建树。本次 1.2/1.3 源码发布没有执行编译或打包。
 
 ## 开源与研发政策
 
-本项目自主贡献采用 MIT，保留原始依赖许可和版权。详见 [第三方项目与授权](THIRD_PARTY_NOTICES.md)、[LICENSE](LICENSE) 及 [licenses](licenses/)。未获授权的第三方代码不得重新分发。
+本项目自主贡献采用 MIT，保留原始依赖许可和版权。详见 THIRD_PARTY_NOTICES.md、LICENSE 及 licenses/。
 
-正式算法重大进步经独立正确性验证、受控性能对照、独立构建和授权审查后，更新公开正式版，并附实测数据和技术说明。实验算法、失败方案、实验载荷及内部研发历史不公开。
+经维护者明确授权，正式算法可以 source-only 形式发布而不执行新编译；必须注明无 AMP、未编译、不是完整原生运行时，并公开源码来源、实测数据及限制。完整 AMP 二进制发布仍须独立构建和授权审查。实验算法、失败方案、实验载荷及内部研发历史不公开。
 
 [AMP ABI](docs/AMP-ABI.md) · [版本说明](docs/RELEASES.md) · [正式版发布规范](docs/PUBLICATION.md)
