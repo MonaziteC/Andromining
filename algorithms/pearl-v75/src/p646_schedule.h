@@ -26,7 +26,7 @@ static inline unsigned andromining_p646_active(
            fold == 3u;
 }
 
-/* P645 mask14 permutation, applied to two 16-attempt tiles.
+/* P645 mask14 permutation, applied independently within each 512-band tile as a 16x32 index transpose.
  * The HMX producer, raw ring and physical owner/column route stay physical;
  * Stage, record lookup, hash result and ordered retirement use this index. */
 static inline unsigned andromining_p646_logical(

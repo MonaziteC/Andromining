@@ -8,6 +8,8 @@
  * The P569 shared arithmetic kernels remain in ../src/p569.c. The runtime
  * supplies the P568 half-Fold entry point and P631 exact merge/check helpers.
  */
+#include "p646_schedule.h"
+
 static void p631_merge(const HVX_Vector *, const HVX_Vector *, HVX_Vector *);
 
 static __attribute__((noinline)) int p635_half(

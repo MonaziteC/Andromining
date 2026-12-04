@@ -6,6 +6,7 @@
  */
 #pragma once
 #include <stdint.h>
+#include "p646_schedule.h"
 
 /* P13 fixed request admission. p646_is_active already encodes the P646
  * count=32 / policy=2 / request=3 / split=2 / path=5 / fold=3 guard. */
