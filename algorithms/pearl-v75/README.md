@@ -5,8 +5,15 @@ This directory contains the shared P569 arithmetic kernels and the versioned pro
 | Version | Algorithm | Production identity | Publication scope |
 |---|---|---|---|
 | 1.1 | P569 | HMX pair-plane producer + P567 Stage + P568 Fold | Shared arithmetic kernels |
-| 1.2 | P646 Pure | P635 early half-Fold + P646 fixed full32 logical mapping | Source-only scheduling extract |
-| 1.3 | P13 Preview3-A | P646/P635 + fixed Stage prefetch + P669 M4 every-eight-poll cadence | Source-only scheduling extract |
+| 1.2 | P646 Pure | P635 early half-Fold + P646 fixed full32 logical mapping | Versioned C/H source snapshot |
+| 1.3 | P13 Preview3-A | P646/P635 + fixed Stage prefetch + P669 M4 every-eight-poll cadence | Versioned C/H source snapshot |
+
+## Versioned C/H snapshots
+
+- `1.2/src/` contains the P569 compute core (`.c/.h`), P635 worker fragment (`.c/.h`) and P646 header-only schedule.
+- `1.3/src/` contains the same shared core and P635/P646 source plus the P13 Preview3-A header-only prefetch/schedule helpers.
+- P646 and P13 are header-only in the production path; no empty or invented `.c` files are added. P635 is a native worker integration fragment stored as `.c`, not an independently compilable translation unit.
+- Verify the versioned copies against the shared sources with `python3 algorithms/pearl-v75/tests/verify_source_snapshots.py`.
 
 ## Shared source
 
