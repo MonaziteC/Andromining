@@ -4,7 +4,11 @@
 
 Andromining 是面向 Android 的模块化挖矿与异构计算项目。主程序与算法载荷解耦，APK 负责交互、载荷管理、会话控制、监控及日志，AMP 负责具体币种、计算后端及原生计算逻辑。
 
-**发布范围：** 当前公开完整 Android 应用源码（1.0.4），以及 Pearl V75 1.1（P569）、1.2（P646 Pure）、1.3（P13 Preview3-A）算法源码快照。本次只公开算法源码片段与调度实现，不包含 AMP，也未执行编译。完整原生运行时和可复现 AMP 构建树仍待单独清理及第三方授权审查；实验版本、失败方案和私有研发记录不公开。
+**发布范围：** 当前公开完整 Android 应用源码（1.0.4），以及 Pearl V75 1.1（P569）、1.2（P646 Pure）、1.3（P13 Preview3-A）及 V69 1.3 算法源码快照。本次只公开算法源码片段与调度实现，不包含 AMP，也未执行编译。完整原生运行时和可复现 AMP 构建树仍待单独清理及第三方授权审查；实验版本、失败方案和私有研发记录不公开。
+
+## Pearl 1.3 正式算法
+
+维护者已将 Preview3-A 转正为 V69/V75 1.3。源码：[V69 1.3](algorithms/pearl-v69/1.3/) · [V75 1.3](algorithms/pearl-v75/1.3/)。二进制发布状态见 [Releases](https://github.com/MonaziteC/Andromining/releases)，本次源码提交本身不包含 AMP。
 
 ## 基本功能
 
@@ -49,7 +53,7 @@ V75 1.3 P13：18 个采样窗口、9.112 秒，峰值 10.385 T、加权 9.337 T�
 
 | 平台 | 源码 | 发布状态 |
 |---|---|---|
-| 骁龙 8 Gen 1 / SM8450 / v69 | [V69](algorithms/pearl-v69/) | 1.1-preview1 已通过实机启动自检；短时实测，未记录接受 Share |
+| 骁龙 8 Gen 1 / SM8450 / v69 | [V69](algorithms/pearl-v69/) | [1.3 P13](algorithms/pearl-v69/1.3/)；preview CI 已通过，1.3 真机验证待完成 |
 | 骁龙 8 Gen 3 / SM8650 / v75 | [V75](algorithms/pearl-v75/) | 1.1、1.2、1.3 算法源码快照；无 AMP 二进制 |
 | 骁龙 8 Gen 4（8 Elite）/ SM8750 / v79 | [V79](algorithms/pearl-v79/) | P569 公共源码编译目标；尚未完成编译及实机验证，不是正式 AMP |
 

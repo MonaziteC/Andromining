@@ -23,3 +23,7 @@ Published the selected P646 Pure production source extracts: P635 early half-Fol
 ## V75 algorithm 1.3 — P13 Preview3-A (source-only)
 
 Published the selected fixed P13 Preview3-A source extracts: P646/P635 scheduling, fixed Stage prefetch cfg1 {1,0,1,8}, P653 index/next-stage prefetch and P669 M4 every-eight-poll helper cadence. The production request is streaming Full32 only; unsupported shorter tails are rejected with no fallback. The real-device record shows a 10.384762 TMAC/s short-window peak and 9.336920 TMAC/s weighted throughput over 9.112 seconds; it is not a sustained-rate claim. This public source snapshot contains no AMP and was not compiled as part of this publication.
+
+## V69 / V75 1.3 — official algorithm promotion
+
+The maintainer selected Preview3-A for both architectures. V69 has its own native target adaptation and versioned C/H snapshot. V75 retains the existing snapshot and the production boundary fix is documented. V69 preview CI passed; separate official 1.3 CI runs are required before binary publication. Public AMP availability is separate from this source commit. No new V69 device-performance claim.

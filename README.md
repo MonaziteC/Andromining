@@ -4,9 +4,13 @@
 
 **Android modular mining runtime · Android 模块化挖矿与异构计算项目**
 
-Andromining separates the Android application from native algorithm payloads. The universal APK contains the UI, monitor, log and payload loader; it contains no mining engine. A compatible, explicitly imported AMP supplies the mining implementation. The public Pearl (PRL) sources include V75 P569 (1.1), P646 Pure (1.2) and P13 Preview3-A (1.3), alongside the v69 and v79 P569 source profiles.
+Andromining separates the Android application from native algorithm payloads. The universal APK contains the UI, monitor, log and payload loader; it contains no mining engine. A compatible, explicitly imported AMP supplies the mining implementation. The public Pearl (PRL) sources include V75 P569 (1.1), P646 Pure (1.2) and P13 Preview3-A (1.3), alongside V69 1.3 and the historical v69/v79 P569 source profiles.
 
-> **Release status / 发布状态：** Android app source and V75 algorithm source snapshots 1.1, 1.2 and 1.3 are public. The complete native runtime and reproducible AMP build tree remain outside this source publication; this update contains no AMP binary and makes no standalone-build claim.
+> **Release status / 发布状态：** Android app source, V75 algorithm source snapshots 1.1, 1.2 and 1.3, and V69 1.3 are public. The complete native runtime and reproducible AMP build tree remain outside this source publication; this update contains no AMP binary and makes no standalone-build claim.
+
+## Pearl 1.3
+
+The maintainer promoted Preview3-A to 1.3 for V69 and V75. See [V69 source](algorithms/pearl-v69/1.3/) and [V75 source](algorithms/pearl-v75/1.3/). Binary release availability is tracked on [Releases](https://github.com/MonaziteC/Andromining/releases); the source commit does not itself contain AMP binaries.
 
 ## Two components / 两部分
 
@@ -46,7 +50,7 @@ Additional V75 source-version records: P646 Pure 1.2 reached 9.368 TMAC/s in its
 
 | Platform | Source target | Status |
 |---|---|---|
-| Snapdragon 8 Gen 1 (SM8450), Hexagon v69 | [V69](algorithms/pearl-v69/) | 1.1-preview1; real-device startup gates passed; short run, no accepted share recorded |
+| Snapdragon 8 Gen 1 (SM8450), Hexagon v69 | [V69](algorithms/pearl-v69/) | [1.3 P13](algorithms/pearl-v69/1.3/); preview CI passed; 1.3 device verification pending |
 | Snapdragon 8 Gen 3 (SM8650), Hexagon v75 | [V75](algorithms/pearl-v75/) | 1.1/1.2/1.3 source snapshots; no AMP included |
 | Snapdragon 8 Gen 4 / 8 Elite (SM8750), Hexagon v79 | [V79](algorithms/pearl-v79/) | P569 source target; compilation and device validation pending; not a stable AMP |
 
