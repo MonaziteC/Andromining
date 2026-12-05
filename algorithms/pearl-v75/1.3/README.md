@@ -55,7 +55,7 @@ The startup lifecycle gate passed in this run. The short snapshot does not estab
 
 ## Production boundary hotfix
 
-The official native runtime checks the current ping-pong batch count rather than the buffer assigned to the next batch, which can legitimately be zero at the window boundary. The DSP C/H snapshot is unchanged. The corrected production source is identified by a5389bcc241442f9c486cac4ad2d3a7dfac0b50e; official release CI source 8db169c565a7b120649d00eb61c1831fb697597d. The complete Host integration is not included in this kernel snapshot. See [Releases](https://github.com/MonaziteC/Andromining/releases) for binary availability.
+The official native runtime checks the current ping-pong batch count rather than the buffer assigned to the next batch, which can legitimately be zero at the window boundary. The DSP C/H snapshot is unchanged. The corrected production source is identified by a5389bcc241442f9c486cac4ad2d3a7dfac0b50e; official release CI source 8db169c565a7b120649d00eb61c1831fb697597d. The complete Host integration is not included in this kernel snapshot. Official private CI run 47417507618 passed, including packaging and Release. See [Releases](https://github.com/MonaziteC/Andromining/releases) for binary availability.
 
 ## Provenance
 

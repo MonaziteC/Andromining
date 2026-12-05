@@ -14,7 +14,7 @@ Same fixed P569 compute core; v69 native target and legacy HMX power interface. 
 
 ## V79 P569 source target
 
-Same already-public P569 compute source and explicit v79 compiler profile. No verified V79 runtime or binary; not assigned a stable version. The previous P559 runtime is not equivalent to P569.
+Same already-public P569 compute source and explicit v79 compiler profile. Historical kernel-only target, superseded in production by V79 1.6.
 
 ## V75 algorithm 1.2 — P646 Pure (source-only)
 
@@ -26,4 +26,8 @@ Published the selected fixed P13 Preview3-A source extracts: P646/P635 schedulin
 
 ## V69 / V75 1.3 — official algorithm promotion
 
-The maintainer selected Preview3-A for both architectures. V69 has its own native target adaptation and versioned C/H snapshot. V75 retains the existing snapshot and the production boundary fix is documented. V69 preview CI passed; separate official 1.3 CI runs are required before binary publication. Public AMP availability is separate from this source commit. No new V69 device-performance claim.
+The maintainer selected Preview3-A for both architectures. V69 has its own native target adaptation and versioned C/H snapshot. V75 retains the existing snapshot and the production boundary fix is documented. Official private V69/V75 CI runs 47417501908 and 47417507618 passed, including packaging and private Release. Public AMP availability is separate from this source commit. No new V69 device-performance claim.
+
+## V79 1.6 — pure P16 ID10
+
+Fixed 6+5+5, RR, Poll32, cfg1, D2, six HVX, 16×16. No auto sweep or alternate recipes. All original six-owner and CPU lifecycle gates retained. Selected preview path: 14.4283 T synthetic DSP, 12.365761 T live peak, 10.995285 T full live window. Public source-only; pure binary requires separate device validation. See [source](../algorithms/pearl-v79/1.6/) and BENCHMARKS.

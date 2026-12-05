@@ -36,7 +36,7 @@ Snapdragon 8 Gen 3 / SM8650, Hexagon v75, four HVX contexts, 8 MiB VTCM, batch 3
 | First complete 32,768-attempt window | 31 | 16.063 s | 9.368 T | 8.762 T | not reported |
 | Extended P646 Pure run | 480 | 244.225 s | 8.500 T | 7.091 T | 6.982 T (last 20 samples) |
 
-The extended session accumulated 403,200 attempts. Its sensor log reached 96.2 °C on the NSP/HMX sensor and 95.4 °C on the HVX sensor. The first-window peak must not be represented as sustained throughput. The longer run is the more relevant thermal-duration record, but it is still a single device session rather than a controlled thermal study. Local TMAC/s is not pool TH/s and does not establish profitability or accepted-share rate.
+9.368 T is a sample peak; the complete-window mean is 8.762 T. The extended session accumulated 403,200 attempts. Its sensor log reached 96.2 °C on the NSP/HMX sensor and 95.4 °C on the HVX sensor. The first-window peak must not be represented as sustained throughput. The longer run is the more relevant thermal-duration record, but it is still a single device session rather than a controlled thermal study. Local TMAC/s is not pool TH/s and does not establish profitability or accepted-share rate.
 
 ## Provenance
 

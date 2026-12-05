@@ -1,6 +1,6 @@
 # Pearl V69
 
-Current official algorithm: [1.3 P13 Preview3-A](1.3/). Native V69 preview CI passed; official binary distribution and V69 1.3 device validation are tracked separately.
+Current official algorithm: [1.3 P13 Preview3-A](1.3/). Native official 1.3 private CI run 47417501908 passed; official binary distribution and V69 1.3 device validation are tracked separately.
 
 ## Historical P569 (1.1-preview1)
 
