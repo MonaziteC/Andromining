@@ -4,7 +4,6 @@
  */
 #include "p16.h"
 
-static inline unsigned p634_rank(","static inline int p634_wait_pair(",lambda k:r'''
 static inline unsigned p634_rank(p14_state *s,unsigned id,unsigned rb){
     return (id+5u-(rb%5u))%5u;
 }
@@ -76,7 +75,6 @@ static int p523_stage_coop(p14_state *s,unsigned rb){
 }
 
 /* RR producer advances cursor=(owner+1)%6 in surrounding runtime. */
-static inline int p634_pick(","static __attribute__((noinline)) int p523_produce_band(",lambda k:r'''
 static inline int p634_pick(p14_state *s,const uint8 remaining[6],unsigned cursor,unsigned done){
     if(done>=16)return -1;
     for(unsigned off=0;off<6;++off){
