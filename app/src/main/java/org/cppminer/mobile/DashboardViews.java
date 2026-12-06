@@ -51,13 +51,16 @@ final class DashboardViews {
                 p.setAlpha(140);p.setTextSize(dp(getContext(),12));c.drawText("开始计算后显示实时趋势",centerX,blockTop+firstH+gap-second.ascent,p);
                 p.setTextAlign(Paint.Align.LEFT);p.setAlpha(255);return;
             }
-            double unit=1e12;
-            double ymax=max>0?Math.ceil(max/unit*1.10*100)/100*unit:1e12;
-            if(ymax<=0)ymax=1e12;
+            double ymax=RateFormat.chartCeiling(max);
+            // Reserve measured width for all axis labels (including fractional M).
+            float axisWidth=0;
+            for(int i=0;i<=3;i++)axisWidth=Math.max(axisWidth,p.measureText(RateFormat.axis(ymax*i/3)));
+            right=getWidth()-axisWidth-dp(getContext(),8);
+            if(right<=left)return;
             for(int i=0;i<=3;i++){
                 float y=bottom-(bottom-top)*i/3f;
                 p.setColor(ink);p.setAlpha(35);p.setStrokeWidth(dp(getContext(),1));c.drawLine(left,y,right,y,p);
-                p.setAlpha(180);c.drawText(String.format(Locale.US,ymax<unit?"%.2f":"%.1f",ymax/unit*i/3)+"T",right+dp(getContext(),4),y+dp(getContext(),3),p);
+                p.setAlpha(180);c.drawText(RateFormat.axis(ymax*i/3),right+dp(getContext(),4),y+dp(getContext(),3),p);
             }
             if(size>0){
                 line.reset();area.reset();long last=0;int count=0;float prevX=0;

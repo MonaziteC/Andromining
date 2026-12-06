@@ -221,7 +221,7 @@ public class MainActivity extends AppCompatActivity {
             }
             if(nativeRateExpected){
                 chart.invalidate();
-                if(lastRateReceived==0||android.os.SystemClock.elapsedRealtime()-lastRateReceived>Math.max(1600,2.5*nativeRateSpan))rate.setText("— T/s");
+                if(lastRateReceived==0||android.os.SystemClock.elapsedRealtime()-lastRateReceived>Math.max(1600,2.5*nativeRateSpan))rate.setText("—");
             }
             if(backend.isEmpty()) details.setText("检测硬件 · 电池温度："+(temp<0?"—":String.format(Locale.US,"%.1f °C",temp/10.0)));
             final int run = generation;
@@ -352,7 +352,7 @@ public class MainActivity extends AppCompatActivity {
     private void resetMetrics(){
         sessionPeak=lastLive=Double.NaN;poolConnected=false;
         if(rateCaption!=null)rateCaption.setText("实际挖矿吞吐");
-        if(avgMetric!=null){avgMetric.setText("— T/s");peakMetric.setText("— T/s");sharesMetric.setText("—");effMetric.setText("—");}
+        if(avgMetric!=null){avgMetric.setText("—");peakMetric.setText("—");sharesMetric.setText("—");effMetric.setText("—");}
     }
     private static boolean isIssue(String line){
         String low=line.toLowerCase(Locale.ROOT);
@@ -578,7 +578,7 @@ public class MainActivity extends AppCompatActivity {
             if(i==0)rangeGroup.check(rb.getId());
         }
         ranges.addView(rangeGroup);LinearLayout.LayoutParams rangeP=new LinearLayout.LayoutParams(-2,-2);rangeP.setMarginStart(dp(4));rateHeader.addView(ranges,rangeP);
-        rate=text("— T/s",44);rate.setTypeface(UI_BOLD);rate.setFontFeatureSettings("tnum");add(hero,rate,12);
+        rate=text("—",44);rate.setTypeface(UI_BOLD);rate.setFontFeatureSettings("tnum");add(hero,rate,12);
         state=muted("未运行",13);add(hero,state,4);
         chart=new DashboardViews.RateChart(this);hero.addView(chart,new LinearLayout.LayoutParams(-1,dp(200)));
         rangeGroup.addOnButtonCheckedListener((group,id,checked)->{if(checked){View v=group.findViewById(id);if(v!=null)chart.setWindowSeconds((Integer)v.getTag());}});
@@ -893,7 +893,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview10 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview11 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -1024,7 +1024,7 @@ public class MainActivity extends AppCompatActivity {
         String arch=p==null?"":p.m.optString("dsp_arch","");
         sessionBackend.setText(p==null?"—":(p.backend.equalsIgnoreCase("hexagon")?"Hexagon":p.backend)+(arch.isEmpty()?"":" "+arch.toUpperCase(Locale.ROOT)));
         sessionVersion.setText(p==null?"未选择":p.version);
-        rate.setText("— T/s");chart.reset();resetMetrics();refreshOverview();
+        rate.setText("—");chart.reset();resetMetrics();refreshOverview();
     }
     private String unit(){PayloadStore.Payload p=chosen;return p==null?"":p.unit;}
     private void enableLab(){
@@ -1214,11 +1214,11 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview10 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview11 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         if(bridge!=null&&bridge.enabled()&&bridgeTask==null){bridgeTask=bridge.claimManual();if(bridgeTask==null){state.setText("调试桥有待处理任务，请稍后重试");return;}}
         if(bridgeTask!=null){bridge.session(bridgeTask,session.getName());bridgeWriterSafe=true;bridgeStopReason="";}
-        resetLog();chart.reset();rate.setText("— T/s");details.setText("等待统计数据");
+        resetLog();chart.reset();rate.setText("—");details.setText("等待统计数据");
         // AutoLab already owns a user-started foreground service. Use the existing bound DSP path,
         // even when the extreme toggle is on; never start another FGS from a locked screen.
         runExtreme=extremeMode&&bridgeTask==null;extremeToken="";
@@ -1254,7 +1254,7 @@ public class MainActivity extends AppCompatActivity {
     }
     private int runNativeService(PayloadStore.Payload p,String endpoint,String address,int api,int run,File session,boolean attach,boolean resume,String token) throws Exception {
         final long epoch=++attemptId;final String selected=p.backend;backend=selected;nativeRateExpected=p.nativeRate;
-        ui.post(()->{if(current(run)&&epoch==attemptId){lastRateReceived=0;rateEpoch=-1;nativeRateSpan=0;nativeRateGapMs=0;chart.reset();chart.setNativeMode(nativeRateExpected);rate.setText("— T/s");details.setText("等待计算数据");state.setText("启动 "+p.title()+"…");}});
+        ui.post(()->{if(current(run)&&epoch==attemptId){lastRateReceived=0;rateEpoch=-1;nativeRateSpan=0;nativeRateGapMs=0;chart.reset();chart.setNativeMode(nativeRateExpected);rate.setText("—");details.setText("等待计算数据");state.setText("启动 "+p.title()+"…");}});
         File logfile=new File(session,"engine.log");
         if(!logfile.isFile()&&!logfile.createNewFile())throw new IOException("Engine log unavailable");
         final String[] args=attach?null:p.args(endpoint,address,api);
@@ -1325,7 +1325,7 @@ public class MainActivity extends AppCompatActivity {
             return new JSONObject(out.toString("UTF-8"));
         }finally{c.disconnect();}
     }
-    private String fmt(double x){return Double.isFinite(x)&&x>=0?String.format(Locale.US,"%.3f T/s",x/1e12):"— T/s";}
+    private String fmt(double x){return RateFormat.perSecond(x); }
     private void poll(int run,int api,int temp) {
         long epoch=attemptId;
         String expected=backend;
@@ -1344,7 +1344,7 @@ public class MainActivity extends AppCompatActivity {
         if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
         ++generation; ++attemptId; running=false; poolConnected=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
         Process p=process; process=null; if(p!=null)p.destroyForcibly();
-        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));rateCaption.setText("最后一次吞吐");}else if(!diagnostic){rate.setText("— T/s");rateCaption.setText("实际挖矿吞吐");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));rateCaption.setText("最后一次吞吐");}else if(!diagnostic){rate.setText("—");rateCaption.setText("实际挖矿吞吐");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     // Window-local only: prevent automatic screen timeout while the mining
     // activity is visible. Never wake the display or defeat manual locking.
