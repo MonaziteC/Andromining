@@ -63,9 +63,8 @@ public class MainActivity extends AppCompatActivity {
     private DashboardViews.RateChart chart;
     private DashboardViews.SensorGrid sensors;
     private ThermalMonitor thermalMonitor;
-    private FloatingActionButton miningFab;
-    private int miningFabIcon=0;
-    private com.google.android.material.floatingactionbutton.FloatingActionButton copyFab;
+    private FloatingActionButton primaryFab;
+    private int primaryFabIcon=0;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
     private androidx.activity.OnBackPressedCallback copyBack;
@@ -84,17 +83,20 @@ public class MainActivity extends AppCompatActivity {
     private TextView avgMetric,peakMetric,sharesMetric,eventsView,sessionPool,sessionBackend,sessionVersion,logSummary,toolbarStatus,effMetric;
     private double sessionPeak=Double.NaN,lastLive=Double.NaN,lastPower=Double.NaN;
     private final ArrayList<MaterialButton> logFilters=new ArrayList<>();
-    private static final int NAV_SURFACE=0xff354653;
+    private static final int NAV_SURFACE=0xff1a2330;
     private FrameLayout insetRoot;
     private FrameLayout floatingNavHost;
     private LinearLayout homeContent,settingsContent,logPageContent,topBar;
     private int pageContentPad=16,fabMargin=16,systemTop=0;
     private static final int FLOAT_NAV_HEIGHT=56,FLOAT_NAV_BOTTOM=6,FLOAT_NAV_CLEARANCE=68;
+    private static final int ACTION_SIZE=56,ACTION_GAP=8;
+    private boolean sideBySide=true;
+    private int floatingNavWidth=0;
     private int floatingNavClearance(){return !wideNav&&!editingIme?dp(FLOAT_NAV_CLEARANCE):0;}
     private int bottomSystemClearance(){return Math.max(0,systemBottom-(editingIme?imeBottom:0));}
     private int bottomOverlayClearance(){return bottomSystemClearance()+floatingNavClearance();}
-    private int fabBottomMargin(){return dp(fabMargin)+bottomOverlayClearance();}
-    // End the phone log card between the navigation capsule and the FAB bottom.
+    private int fabBottomMargin(){return !wideNav&&sideBySide?bottomSystemClearance()+dp(FLOAT_NAV_BOTTOM):bottomOverlayClearance()+dp(fabMargin);}
+    private int phoneFabCenterOffset(){return (floatingNavWidth+dp(ACTION_GAP))/2;}
     private int logPageBottom(){return wideNav?dp(fabMargin)+bottomSystemClearance():bottomOverlayClearance()+dp(4);}
     private boolean deletingPayloads=false;
     private int systemBottom=0,imeBottom=0;
@@ -437,17 +439,23 @@ public class MainActivity extends AppCompatActivity {
         if(eventsView!=null)eventsView.setText(events.isEmpty()?"启动计算后，关键事件将在此显示。":events);
         if(passCount!=null){passCount.setText(Long.toString(passes));summaryCount.setText(Long.toString(summary));issueCount.setText(Long.toString(issues));issueCount.setTextColor(issues>0?0xfff5c681:0xffe2eaf4);}
     }
-    private int actionFabGravity(){return Gravity.BOTTOM|(wideNav?Gravity.END:Gravity.CENTER_HORIZONTAL);}
-    private int actionFabEndMargin(){return wideNav?dp(fabMargin):0;}
+    private int actionFabGravity(){return Gravity.BOTTOM|(wideNav?Gravity.RIGHT:Gravity.CENTER_HORIZONTAL);}
     private FrameLayout.LayoutParams actionFabParams(){
-        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(56),dp(56),actionFabGravity());
-        p.setMarginEnd(actionFabEndMargin());p.bottomMargin=fabBottomMargin();return p;
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(ACTION_SIZE),dp(ACTION_SIZE),actionFabGravity());
+        p.rightMargin=wideNav?dp(fabMargin):0;p.bottomMargin=fabBottomMargin();return p;
     }
-    private void positionActionFab(FloatingActionButton fab){
-        if(fab==null||!(fab.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
-        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)fab.getLayoutParams();
-        if(p.gravity!=actionFabGravity()||p.bottomMargin!=fabBottomMargin()||p.getMarginEnd()!=actionFabEndMargin())
-            fab.setLayoutParams(actionFabParams());
+    private void positionActionFab(){
+        if(primaryFab==null||!(primaryFab.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
+        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)primaryFab.getLayoutParams();
+        if(p.gravity!=actionFabGravity()||p.bottomMargin!=fabBottomMargin()||p.rightMargin!=(wideNav?dp(fabMargin):0))
+            primaryFab.setLayoutParams(actionFabParams());
+        primaryFab.setTranslationX(!wideNav&&sideBySide?phoneFabCenterOffset():0);
+    }
+    private int copyMenuRightMargin(){
+        if(wideNav)return dp(fabMargin);
+        int width=insetRoot.getWidth()-insetRoot.getPaddingLeft()-insetRoot.getPaddingRight();
+        int offset=sideBySide?phoneFabCenterOffset():0;
+        return Math.max(dp(8),width/2-offset-dp(ACTION_SIZE)/2);
     }
     private com.google.android.material.floatingactionbutton.FloatingActionButton newActionFab(int icon,String description){
         com.google.android.material.floatingactionbutton.FloatingActionButton fab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -472,9 +480,9 @@ public class MainActivity extends AppCompatActivity {
         hideEditorKeyboard();
         FrameLayout overlay=new FrameLayout(this);overlay.setBackgroundColor(0xA010151D);
         overlay.setOnClickListener(v->closeCopyMenu());overlay.setClickable(true);
-        LinearLayout menu=vertical(0);menu.setGravity(wideNav?Gravity.END:Gravity.CENTER_HORIZONTAL);
-        FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,actionFabGravity());
-        mp.setMarginEnd(actionFabEndMargin());mp.bottomMargin=fabBottomMargin()+dp(68);
+        LinearLayout menu=vertical(0);menu.setGravity(Gravity.RIGHT);
+        FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.RIGHT);
+        mp.rightMargin=copyMenuRightMargin();mp.bottomMargin=fabBottomMargin()+dp(68);
         overlay.addView(menu,mp);
         String[] labels={"复制摘要","复制完整日志","导出 .log"};
         int[] icons={R.drawable.ic_summary_copy,R.drawable.ic_copy_menu,R.drawable.ic_export_log};
@@ -488,20 +496,18 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(204),dp(56));ip.bottomMargin=dp(8);menu.addView(item,ip);
             item.setOnClickListener(v->{closeCopyMenu();run.run();});
         }
-        com.google.android.material.floatingactionbutton.FloatingActionButton close=newActionFab(R.drawable.ic_close_menu,"关闭复制菜单");
-        overlay.addView(close,actionFabParams());close.setOnClickListener(v->closeCopyMenu());
-        copyOverlay=overlay;copyFab.setVisibility(View.INVISIBLE);
+        copyOverlay=overlay;syncPrimaryFab();
         logContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         logFrame.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         if(copyBack!=null)copyBack.setEnabled(true);
-        close.requestFocus();menu.setAlpha(0f);menu.setTranslationY(dp(12));menu.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        primaryFab.requestFocus();menu.setAlpha(0f);menu.setTranslationY(dp(12));menu.animate().alpha(1f).translationY(0f).setDuration(180).start();
     }
     private void closeCopyMenu(){
         if(copyOverlay==null)return;
         logFrame.removeView(copyOverlay);copyOverlay=null;
         logContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        copyFab.setVisibility(View.VISIBLE);if(copyBack!=null)copyBack.setEnabled(false);
-        if(logFrame.isShown())copyFab.requestFocus();
+        syncPrimaryFab();if(copyBack!=null)copyBack.setEnabled(false);
+        if(pageId==3&&logFrame.isShown()&&primaryFab.isShown())primaryFab.requestFocus();
     }
     // Keep the exact rendered snapshot while the reader is above the bottom.
     // The disk log and bounded ingestion buffers continue to receive every line.
@@ -547,20 +553,33 @@ public class MainActivity extends AppCompatActivity {
         refreshLog(true);
     }
     private void syncFab(){
-        if(miningFab==null)return;
-        boolean stopping=!running&&engineBusy.get();
-        miningFab.setEnabled(running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null)));
-        String label=running?"停止挖矿":stopping?"停止中…":importBusy.get()?(deletingPayloads?"删除中…":"导入中…"):"开始挖矿";
-        int icon=running||stopping?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining;
-        if(miningFabIcon!=icon){
-            miningFabIcon=icon;miningFab.setImageResource(icon);
-            // Use a matching pickaxe motif, with an X and restrained warm stop color.
+        syncPrimaryFab();lastOverviewUi=0;refreshOverview();refreshBridgeUi();
+    }
+    private void syncPrimaryFab(){
+        if(primaryFab==null)return;
+        boolean logs=pageId==3,stopping=!running&&engineBusy.get();
+        boolean enabled=logs||running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null));
+        String label=logs?(copyOverlay==null?"复制与导出":"关闭复制菜单"):running?"停止挖矿":stopping?"停止中…":importBusy.get()?(deletingPayloads?"删除中…":"导入中…"):"开始挖矿";
+        int icon=logs?(copyOverlay==null?R.drawable.ic_copy_menu:R.drawable.ic_close_menu):running||stopping?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining;
+        primaryFab.setEnabled(enabled);
+        if(primaryFabIcon!=icon){
+            primaryFabIcon=icon;primaryFab.setImageResource(icon);
             boolean stop=icon==R.drawable.ic_stop_mining;
-            miningFab.setBackgroundTintList(ColorStateList.valueOf(stop?0xffffb4ab:0xff96e1ce));
-            miningFab.setImageTintList(ColorStateList.valueOf(stop?0xff690005:0xff00382e));
+            primaryFab.setBackgroundTintList(ColorStateList.valueOf(stop?0xffffb4ab:0xff96e1ce));
+            primaryFab.setImageTintList(ColorStateList.valueOf(stop?0xff690005:0xff00382e));
         }
-        miningFab.setAlpha(miningFab.isEnabled()?1f:0.55f);
-        miningFab.setContentDescription(label);miningFab.setTooltipText(label);lastOverviewUi=0;refreshOverview();refreshBridgeUi();
+        primaryFab.setAlpha(enabled?1f:0.55f);
+        primaryFab.setContentDescription(label);primaryFab.setTooltipText(label);
+        primaryFab.setVisibility(editingIme?View.GONE:View.VISIBLE);
+    }
+    private void onPrimaryFabClick(){
+        if(pageId==3){if(copyOverlay!=null)closeCopyMenu();else openCopyMenu();return;}
+        if(running){halt("手动停止");return;}
+        begin();
+        if(pageId==2&&!running&&!engineBusy.get()){
+            CharSequence message=state.getText();
+            if(message!=null&&message.length()>0)Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+        }
     }
     private void columns(LinearLayout row,LinearLayout left,LinearLayout right,boolean expanded){
         row.setOrientation(expanded?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
@@ -591,20 +610,21 @@ public class MainActivity extends AppCompatActivity {
             if(p.bottomMargin!=bottom){p.bottomMargin=bottom;floatingNavHost.setLayoutParams(p);}
         }
         // End padding belongs to scroll content, not the viewport.
-        if(homeContent!=null&&homeContent.getPaddingBottom()!=dp(96)+clearance)
-            homeContent.setPadding(homeContent.getPaddingLeft(),homeContent.getPaddingTop(),homeContent.getPaddingRight(),dp(96)+clearance);
-        if(settingsContent!=null&&settingsContent.getPaddingBottom()!=dp(pageContentPad)+clearance)
-            settingsContent.setPadding(settingsContent.getPaddingLeft(),settingsContent.getPaddingTop(),settingsContent.getPaddingRight(),dp(pageContentPad)+clearance);
+        int endPadding=dp(pageContentPad)+clearance;
+        if(!editingIme&&(wideNav||!sideBySide))endPadding=Math.max(endPadding,fabBottomMargin()+dp(ACTION_SIZE+8));
+        if(homeContent!=null&&homeContent.getPaddingBottom()!=endPadding)
+            homeContent.setPadding(homeContent.getPaddingLeft(),homeContent.getPaddingTop(),homeContent.getPaddingRight(),endPadding);
+        if(settingsContent!=null&&settingsContent.getPaddingBottom()!=endPadding)
+            settingsContent.setPadding(settingsContent.getPaddingLeft(),settingsContent.getPaddingTop(),settingsContent.getPaddingRight(),endPadding);
         if(logPageContent!=null){
             int bottom=logPageBottom();
             if(logPageContent.getPaddingBottom()!=bottom)logPageContent.setPadding(logPageContent.getPaddingLeft(),logPageContent.getPaddingTop(),logPageContent.getPaddingRight(),bottom);
         }
-        positionActionFab(miningFab);positionActionFab(copyFab);
-        if(copyFab!=null&&copyOverlay==null)copyFab.setVisibility(editingIme?View.GONE:View.VISIBLE);
+        positionActionFab();syncPrimaryFab();
         if(logScroll!=null){
             // Only the copy FAB overlap needs scroll-end clearance now; the
             // navigation and system regions are outside the log card.
-            int bottom=wideNav||editingIme?0:Math.max(0,fabBottomMargin()+dp(56)-logPageBottom()-dp(6));
+            int bottom=wideNav||editingIme||sideBySide?0:Math.max(0,fabBottomMargin()+dp(ACTION_SIZE)-logPageBottom()-dp(6));
             if(logScroll.getPaddingBottom()!=bottom){
                 logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
                 if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
@@ -713,9 +733,6 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout eventHeader=horizontal();add(events,eventHeader,0);eventHeader.addView(heading("最近运行事件"),new LinearLayout.LayoutParams(0,-2,1));
         MaterialButton eventDetail=action("查看原文",true);eventDetail.setTextSize(12);eventDetail.setOnClickListener(v->showEventDetails());trailing(eventHeader,eventDetail,8);
         separator(events,8);eventsView=muted("暂无运行事件",14);eventsView.setLineSpacing(dp(3),1f);eventsView.setMaxLines(9);add(events,eventsView,0);
-        miningFab=newActionFab(R.drawable.ic_pickaxe_mining,"开始挖矿");
-        homeFrame.addView(miningFab,actionFabParams());
-        miningFab.setOnClickListener(v->{if(running)halt("手动停止");else begin();});syncFab();
         LinearLayout dev=card(homeRight,0);add(dev,heading("设备状态"),0);
         hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
         sensors=new DashboardViews.SensorGrid(this);add(dev,sensors,12);
@@ -854,9 +871,6 @@ public class MainActivity extends AppCompatActivity {
         logModeGroup.check(logFilters.get(0).getId());
         logModeGroup.addOnButtonCheckedListener((group,id,checked)->{if(checked){View v=group.findViewById(id);if(v!=null)selectLogMode((Integer)v.getTag());}});
         selectLogMode(0);
-        copyFab=newActionFab(R.drawable.ic_copy_menu,"复制与导出");
-        logFrame.addView(copyFab,actionFabParams());
-        copyFab.setOnClickListener(v->openCopyMenu());
         // Enable the back callback only while the modal menu is displayed.
         copyBack=new androidx.activity.OnBackPressedCallback(false){
             @Override public void handleOnBackPressed(){closeCopyMenu();}
@@ -876,7 +890,7 @@ public class MainActivity extends AppCompatActivity {
         floatingNavHost=new FrameLayout(this);
         floatingNavHost.setClipChildren(false);floatingNavHost.setClipToPadding(false);
         android.graphics.drawable.GradientDrawable navCapsule=new android.graphics.drawable.GradientDrawable();
-        navCapsule.setColor(NAV_SURFACE);navCapsule.setCornerRadius(dp(28));navCapsule.setStroke(dp(1),0xff627785);
+        navCapsule.setColor(NAV_SURFACE);navCapsule.setCornerRadius(dp(28));
         floatingNavHost.setBackground(navCapsule);
         floatingNavHost.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         navigation.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -889,11 +903,13 @@ public class MainActivity extends AppCompatActivity {
         floatingP.bottomMargin=dp(FLOAT_NAV_BOTTOM);
         floatingNavHost.setElevation(dp(8));
         root.addView(floatingNavHost,floatingP);
+        primaryFab=newActionFab(R.drawable.ic_pickaxe_mining,"开始挖矿");
+        root.addView(primaryFab,actionFabParams());primaryFab.setOnClickListener(v->onPrimaryFabClick());syncPrimaryFab();
         config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
             int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
-            homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);closeCopyMenu();logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);
+            homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);closeCopyMenu();logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);syncPrimaryFab();
             if(id==3){
                 // Show cached text immediately; do not rebuild the log in navigation callback.
                 logFrame.post(()->{if(pageId==3&&!isDestroyed()){refreshOverview();refreshLog(false);}});
@@ -902,27 +918,31 @@ public class MainActivity extends AppCompatActivity {
         };
         navigation.setOnItemSelectedListener(listener);rail.setOnItemSelectedListener(listener);setupWideMenu();
         ColorStateList navColors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffaab8ca});
-        ColorStateList floatingColors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff00382e,0xffd5e0e8});
-        navigation.setItemIconTintList(floatingColors);navigation.setItemTextColor(floatingColors);rail.setItemIconTintList(navColors);rail.setItemTextColor(navColors);
-        navigation.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff96e1ce));rail.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff284b46));
+        navigation.setItemIconTintList(navColors);navigation.setItemTextColor(navColors);rail.setItemIconTintList(navColors);rail.setItemTextColor(navColors);
+        navigation.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff284b46));rail.setItemActiveIndicatorColor(ColorStateList.valueOf(0xff284b46));
         final int[] previousWidth={-1};
         root.addOnLayoutChangeListener((v,l,t,r,bot,ol,ot,orr,ob)->{
             int width=r-l-root.getPaddingLeft()-root.getPaddingRight();
             if(width<=0||width==previousWidth[0])return;previousWidth[0]=width;
             float widthDp=width/getResources().getDisplayMetrics().density;
             wideNav=widthDp>=600;expandedNav=widthDp>=1200;boolean expanded=widthDp>=900;
-            floatingP.width=Math.min(dp(240),Math.max(dp(144),width-dp(24)));floatingNavHost.setLayoutParams(floatingP);
+            // Center the entire pair, not just the navigation capsule. Keep 48dp
+            // minimum destination widths; exceptionally narrow windows stack.
+            sideBySide=width>=dp(144+ACTION_GAP+ACTION_SIZE+24);
+            floatingNavWidth=Math.min(dp(240),Math.max(dp(144),width-dp(sideBySide?24+ACTION_GAP+ACTION_SIZE:24)));
+            floatingP.width=floatingNavWidth;floatingNavHost.setLayoutParams(floatingP);
+            floatingNavHost.setTranslationX(!wideNav&&sideBySide?-dp(ACTION_SIZE+ACTION_GAP)/2f:0);
             sidebar.getLayoutParams().width=dp(expandedNav?216:88);sidebar.requestLayout();
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
             pageContentPad=expanded?24:16;fabMargin=pageContentPad;
-            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+bottomOverlayClearance());settings.setPadding(pad,0,pad,pad+bottomOverlayClearance());int logPad=dp(expanded?16:8);logs.setPadding(logPad,0,logPad,logPageBottom());
+            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,home.getPaddingBottom());settings.setPadding(pad,0,pad,settings.getPaddingBottom());int logPad=dp(expanded?16:8);logs.setPadding(logPad,0,logPad,logPageBottom());
             if(wideNav&&filterRow.getParent()!=logs){detach(filterRow);logs.addView(filterRow,footerP);}
             else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(48)));}
             filterRow.setPaddingRelative(0,0,wideNav?dp(68):0,0);
             toolbar.setPadding(pad,systemTop,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56)+systemTop;toolbar.requestLayout();
-            positionActionFab(miningFab);
+            positionActionFab();
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);logHeader.setVisibility(expanded?View.VISIBLE:View.GONE);
             logPanel.setPadding(0,0,0,0);
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
@@ -932,7 +952,7 @@ public class MainActivity extends AppCompatActivity {
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
             log.setPadding(dp(expanded?10:6),dp(6),dp(expanded?10:6),dp(6));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
-            positionActionFab(copyFab);closeCopyMenu();syncNavigationInset();
+            positionActionFab();closeCopyMenu();syncNavigationInset();
             float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
             float heroDp=(expanded?(contentDp-16)*0.6f:contentDp)-40;
             boolean headerWide=heroDp>=220*Math.max(1f,getResources().getConfiguration().fontScale);
