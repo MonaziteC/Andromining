@@ -67,7 +67,6 @@ public class MainActivity extends AppCompatActivity {
     private com.google.android.material.floatingactionbutton.FloatingActionButton copyFab;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
-    private int logFabMargin=12;
     private androidx.activity.OnBackPressedCallback copyBack;
     private static final Typeface UI_FONT=Typeface.create("sans-serif-condensed",Typeface.NORMAL);
     private static final Typeface UI_BOLD=Typeface.create("sans-serif-condensed",Typeface.BOLD);
@@ -85,11 +84,14 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout insetRoot;
     private FrameLayout floatingNavHost;
     private LinearLayout homeContent,settingsContent,logPageContent,topBar;
-    private int pageContentPad=16,homeFabMargin=16,systemTop=0;
+    private int pageContentPad=16,fabMargin=16,systemTop=0;
     private static final int FLOAT_NAV_HEIGHT=56,FLOAT_NAV_BOTTOM=6,FLOAT_NAV_CLEARANCE=68;
     private int floatingNavClearance(){return !wideNav&&!editingIme?dp(FLOAT_NAV_CLEARANCE):0;}
     private int bottomSystemClearance(){return Math.max(0,systemBottom-(editingIme?imeBottom:0));}
     private int bottomOverlayClearance(){return bottomSystemClearance()+floatingNavClearance();}
+    private int fabBottomMargin(){return dp(fabMargin)+bottomOverlayClearance();}
+    // End the phone log card between the navigation capsule and the FAB bottom.
+    private int logPageBottom(){return wideNav?dp(fabMargin)+bottomSystemClearance():bottomOverlayClearance()+dp(4);}
     private boolean deletingPayloads=false;
     private int systemBottom=0,imeBottom=0;
     private com.google.android.material.button.MaterialButtonToggleGroup logModeGroup;
@@ -408,11 +410,12 @@ public class MainActivity extends AppCompatActivity {
     }
     private FrameLayout.LayoutParams logFabParams(){
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM|Gravity.END);
-        p.setMarginEnd(dp(logFabMargin));p.bottomMargin=dp(logFabMargin)+bottomOverlayClearance();return p;
+        p.setMarginEnd(dp(fabMargin));p.bottomMargin=fabBottomMargin();return p;
     }
     private com.google.android.material.floatingactionbutton.FloatingActionButton newLogFab(int icon,String description){
         com.google.android.material.floatingactionbutton.FloatingActionButton fab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
         fab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        fab.setUseCompatPadding(false);
         fab.setShapeAppearanceModel(fab.getShapeAppearanceModel().toBuilder().setAllCornerSizes(new com.google.android.material.shape.RelativeCornerSize(0.5f)).build());
         fab.setImageResource(icon);fab.setImageTintList(ColorStateList.valueOf(0xff00382e));
         fab.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));fab.setContentDescription(description);return fab;
@@ -434,7 +437,7 @@ public class MainActivity extends AppCompatActivity {
         overlay.setOnClickListener(v->closeCopyMenu());overlay.setClickable(true);
         LinearLayout menu=vertical(0);menu.setGravity(Gravity.END);
         FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
-        mp.setMarginEnd(dp(logFabMargin));mp.bottomMargin=dp(logFabMargin+68)+bottomOverlayClearance();
+        mp.setMarginEnd(dp(fabMargin));mp.bottomMargin=fabBottomMargin()+dp(68);
         overlay.addView(menu,mp);
         String[] labels={"复制摘要","复制完整日志","导出 .log"};
         int[] icons={R.drawable.ic_summary_copy,R.drawable.ic_copy_menu,R.drawable.ic_export_log};
@@ -548,20 +551,22 @@ public class MainActivity extends AppCompatActivity {
         if(settingsContent!=null&&settingsContent.getPaddingBottom()!=dp(pageContentPad)+clearance)
             settingsContent.setPadding(settingsContent.getPaddingLeft(),settingsContent.getPaddingTop(),settingsContent.getPaddingRight(),dp(pageContentPad)+clearance);
         if(logPageContent!=null){
-            int bottom=wideNav?dp(logFabMargin)+bottomSystemClearance():0;
+            int bottom=logPageBottom();
             if(logPageContent.getPaddingBottom()!=bottom)logPageContent.setPadding(logPageContent.getPaddingLeft(),logPageContent.getPaddingTop(),logPageContent.getPaddingRight(),bottom);
         }
         if(miningFab!=null&&miningFab.getLayoutParams() instanceof FrameLayout.LayoutParams){
             FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)miningFab.getLayoutParams();
-            int bottom=dp(homeFabMargin)+clearance;
-            if(p.bottomMargin!=bottom){p.bottomMargin=bottom;miningFab.setLayoutParams(p);}
+            int bottom=fabBottomMargin();
+            if(p.bottomMargin!=bottom||p.getMarginEnd()!=dp(fabMargin)){p.bottomMargin=bottom;p.setMarginEnd(dp(fabMargin));miningFab.setLayoutParams(p);}
         }
         if(copyFab!=null&&copyFab.getLayoutParams() instanceof FrameLayout.LayoutParams){
             FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)copyFab.getLayoutParams();
-            if(p.bottomMargin!=dp(logFabMargin)+clearance)copyFab.setLayoutParams(logFabParams());
+            if(p.bottomMargin!=fabBottomMargin()||p.getMarginEnd()!=dp(fabMargin))copyFab.setLayoutParams(logFabParams());
         }
         if(logScroll!=null){
-            int bottom=wideNav?0:clearance+dp(64);
+            // Only the copy FAB overlap needs scroll-end clearance now; the
+            // navigation and system regions are outside the log card.
+            int bottom=wideNav?0:Math.max(0,fabBottomMargin()+dp(56)-logPageBottom()-dp(16));
             if(logScroll.getPaddingBottom()!=bottom){
                 logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
                 if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
@@ -800,8 +805,8 @@ public class MainActivity extends AppCompatActivity {
         issueRow.setMinimumHeight(dp(48));issueRow.setOnClickListener(v->showWarningLog());
         LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);toolsP.setMarginStart(dp(12));logHeader.addView(logTools,toolsP);
         logTools.setVisibility(View.GONE);
-        // Phones place the filter directly below search; the reader can then
-        // extend behind floating navigation. Tablets keep the existing footer.
+        // Phones place the filter directly below search; the card ends above
+        // floating navigation. Tablets keep the existing footer.
         LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);
         logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));
         filterRow.setPaddingRelative(0,0,0,0);
@@ -877,15 +882,15 @@ public class MainActivity extends AppCompatActivity {
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
-            pageContentPad=expanded?24:16;homeFabMargin=pageContentPad;
-            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+bottomOverlayClearance());settings.setPadding(pad,0,pad,pad+bottomOverlayClearance());int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,wideNav?logPad+bottomSystemClearance():0);
+            pageContentPad=expanded?24:16;fabMargin=pageContentPad;
+            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+bottomOverlayClearance());settings.setPadding(pad,0,pad,pad+bottomOverlayClearance());int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,logPageBottom());
             if(wideNav&&filterRow.getParent()!=logs){detach(filterRow);logs.addView(filterRow,footerP);}
             else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));}
             filterRow.setPaddingRelative(0,0,wideNav?dp(68):0,0);
             toolbar.setPadding(pad,systemTop,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56)+systemTop;toolbar.requestLayout();
-            fabP.setMarginEnd(pad);fabP.bottomMargin=pad+bottomOverlayClearance();miningFab.setLayoutParams(fabP);
+            fabP.setMarginEnd(dp(fabMargin));fabP.bottomMargin=fabBottomMargin();miningFab.setLayoutParams(fabP);
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
-            logPanel.setPadding(dp(expanded?16:8),dp(expanded?12:8),dp(expanded?16:8),wideNav?dp(8):0);
+            logPanel.setPadding(dp(expanded?16:8),dp(expanded?12:8),dp(expanded?16:8),dp(8));
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
             logBodyP.topMargin=dp(expanded?10:6);logBody.setLayoutParams(logBodyP);
             logModeGroup.setLayoutParams(expanded?new LinearLayout.LayoutParams(dp(336),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
@@ -893,7 +898,7 @@ public class MainActivity extends AppCompatActivity {
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
             log.setPadding(dp(expanded?12:8),dp(8),dp(expanded?12:8),dp(8));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
-            logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();syncNavigationInset();
+            copyFab.setLayoutParams(logFabParams());closeCopyMenu();syncNavigationInset();
             float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
             float heroDp=(expanded?(contentDp-16)*0.6f:contentDp)-40;
             boolean headerWide=heroDp>=220*Math.max(1f,getResources().getConfiguration().fontScale);
