@@ -82,9 +82,12 @@ public class MainActivity extends AppCompatActivity {
     private double sessionPeak=Double.NaN,lastLive=Double.NaN,lastPower=Double.NaN;
     private final ArrayList<MaterialButton> logFilters=new ArrayList<>();
     private static final int NAV_SURFACE=0xff1a2330;
-    private LinearLayout insetRoot;
-    private View navigationInset;
+    private FrameLayout insetRoot;
     private FrameLayout floatingNavHost;
+    private LinearLayout homeContent,settingsContent;
+    private int pageContentPad=16,homeFabMargin=16;
+    private static final int FLOAT_NAV_HEIGHT=56,FLOAT_NAV_BOTTOM=6,FLOAT_NAV_CLEARANCE=68;
+    private int floatingNavClearance(){return !wideNav&&!editingIme?dp(FLOAT_NAV_CLEARANCE):0;}
     private boolean deletingPayloads=false;
     private int systemBottom=0,imeBottom=0;
     private com.google.android.material.button.MaterialButtonToggleGroup logModeGroup;
@@ -403,7 +406,7 @@ public class MainActivity extends AppCompatActivity {
     }
     private FrameLayout.LayoutParams logFabParams(){
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM|Gravity.END);
-        p.setMarginEnd(dp(logFabMargin));p.bottomMargin=dp(logFabMargin);return p;
+        p.setMarginEnd(dp(logFabMargin));p.bottomMargin=dp(logFabMargin)+floatingNavClearance();return p;
     }
     private com.google.android.material.floatingactionbutton.FloatingActionButton newLogFab(int icon,String description){
         com.google.android.material.floatingactionbutton.FloatingActionButton fab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -429,7 +432,7 @@ public class MainActivity extends AppCompatActivity {
         overlay.setOnClickListener(v->closeCopyMenu());overlay.setClickable(true);
         LinearLayout menu=vertical(0);menu.setGravity(Gravity.END);
         FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
-        mp.setMarginEnd(dp(logFabMargin));mp.bottomMargin=dp(logFabMargin+68);
+        mp.setMarginEnd(dp(logFabMargin));mp.bottomMargin=dp(logFabMargin+68)+floatingNavClearance();
         overlay.addView(menu,mp);
         String[] labels={"复制摘要","复制完整日志","导出 .log"};
         int[] icons={R.drawable.ic_summary_copy,R.drawable.ic_copy_menu,R.drawable.ic_export_log};
@@ -517,14 +520,34 @@ public class MainActivity extends AppCompatActivity {
         left.setLayoutParams(lp);right.setLayoutParams(rp);
     }
     private void syncNavigationInset(){
-        if(insetRoot==null||navigationInset==null)return;
-        boolean show=!wideNav&&!editingIme;
-        int footer=show?systemBottom:0;
-        int padding=Math.max(systemBottom,imeBottom)-footer;
+        if(insetRoot==null)return;
+        // System/IME safe area only: floating navigation is an overlay, not a
+        // measured footer. The content viewport has no navigation height deduction.
+        int padding=Math.max(systemBottom,imeBottom);
         if(insetRoot.getPaddingBottom()!=padding)insetRoot.setPadding(insetRoot.getPaddingLeft(),insetRoot.getPaddingTop(),insetRoot.getPaddingRight(),padding);
-        android.view.ViewGroup.LayoutParams lp=navigationInset.getLayoutParams();
-        if(lp.height!=footer){lp.height=footer;navigationInset.setLayoutParams(lp);}
-        navigationInset.setVisibility(show?View.VISIBLE:View.GONE);
+        int clearance=floatingNavClearance();
+        // Scrollable end padding is visible only at the end of the list, so all
+        // content can move underneath the capsule and the FAB without hiding its last item.
+        if(homeContent!=null&&homeContent.getPaddingBottom()!=dp(96)+clearance)
+            homeContent.setPadding(homeContent.getPaddingLeft(),homeContent.getPaddingTop(),homeContent.getPaddingRight(),dp(96)+clearance);
+        if(settingsContent!=null&&settingsContent.getPaddingBottom()!=dp(pageContentPad)+clearance)
+            settingsContent.setPadding(settingsContent.getPaddingLeft(),settingsContent.getPaddingTop(),settingsContent.getPaddingRight(),dp(pageContentPad)+clearance);
+        if(miningFab!=null&&miningFab.getLayoutParams() instanceof FrameLayout.LayoutParams){
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)miningFab.getLayoutParams();
+            int bottom=dp(homeFabMargin)+clearance;
+            if(p.bottomMargin!=bottom){p.bottomMargin=bottom;miningFab.setLayoutParams(p);}
+        }
+        if(copyFab!=null&&copyFab.getLayoutParams() instanceof FrameLayout.LayoutParams){
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)copyFab.getLayoutParams();
+            if(p.bottomMargin!=dp(logFabMargin)+clearance)copyFab.setLayoutParams(logFabParams());
+        }
+        if(logScroll!=null){
+            int bottom=clearance==0?0:clearance+dp(64);
+            if(logScroll.getPaddingBottom()!=bottom){
+                logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
+                if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
+            }
+        }
     }
     private void updateNavVisibility(){
         floatingNavHost.setVisibility(!wideNav&&!editingIme?View.VISIBLE:View.GONE);
@@ -544,10 +567,10 @@ public class MainActivity extends AppCompatActivity {
         WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        LinearLayout root=vertical(0);insetRoot=root;
+        FrameLayout root=new FrameLayout(this);insetRoot=root;
         root.setFocusableInTouchMode(true);
         root.setBackgroundColor(MaterialColors.getColor(root,com.google.android.material.R.attr.colorSurface,0xff101824));setContentView(root);
-        LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.HORIZONTAL);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.HORIZONTAL);root.addView(body,new FrameLayout.LayoutParams(-1,-1));
         sidebar=vertical(12);sidebar.setBackgroundColor(0xff17212d);body.addView(sidebar,new LinearLayout.LayoutParams(dp(88),-1));sidebar.setVisibility(View.GONE);
         LinearLayout sideBrand=vertical(0);sideBrand.setGravity(Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(0,dp(16),0,dp(12));add(sidebar,sideBrand,0);
         ImageView sideLogo=brandLogo(48);sideBrand.addView(sideLogo);sideLogo.setOnLongClickListener(v->{showAppVersion();return true;});
@@ -563,6 +586,7 @@ public class MainActivity extends AppCompatActivity {
         workspace.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         FrameLayout frame=new FrameLayout(this);workspace.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout home=vertical(16),settings=vertical(16),logs=vertical(16);
+        homeContent=home;settingsContent=settings;
         LinearLayout homeLeft=vertical(0),homeRight=vertical(0),settingsLeft=vertical(0),settingsRight=vertical(0);
         home.addView(homeLeft);home.addView(homeRight);settings.addView(settingsLeft);settings.addView(settingsRight);
         ScrollView dashboard=new ScrollView(this),config=new ScrollView(this);dashboard.setFillViewport(true);dashboard.setClipToPadding(false);config.setFillViewport(true);config.setClipToPadding(false);
@@ -740,7 +764,7 @@ public class MainActivity extends AppCompatActivity {
                 return handled;
             }
         };
-        logScroll.setFillViewport(true);logScroll.setBackground(panel(0xff151e29,12));
+        logScroll.setFillViewport(true);logScroll.setClipToPadding(false);logScroll.setBackground(panel(0xff151e29,12));
         logScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->handleLogScroll(y,oldY));
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
         log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextColor(0xffdce6f1);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
@@ -756,10 +780,11 @@ public class MainActivity extends AppCompatActivity {
         issueRow.setMinimumHeight(dp(48));issueRow.setOnClickListener(v->showWarningLog());
         LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);toolsP.setMarginStart(dp(12));logHeader.addView(logTools,toolsP);
         logTools.setVisibility(View.GONE);
-        // This footer sits OUTSIDE the reader card. The trailing 68dp slot is reserved
-        // for the page-level copy FAB so it cannot cover any log or filter.
-        LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);logs.addView(filterRow,footerP);
-        filterRow.setPaddingRelative(0,0,dp(68),0);
+        // Phones place the filter directly below search; the reader can then
+        // extend behind floating navigation. Tablets keep the existing footer.
+        LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);
+        logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));
+        filterRow.setPaddingRelative(0,0,0,0);
         String[] modes={"精简","完整缓冲","摘要"};
         logModeGroup=segments();filterRow.addView(logModeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
         for(int i=0;i<modes.length;i++){
@@ -793,11 +818,13 @@ public class MainActivity extends AppCompatActivity {
         navigation.setBackground(panel(NAV_SURFACE,28));
         ViewCompat.setBackgroundTintList(navigation,ColorStateList.valueOf(NAV_SURFACE));
         navigation.setElevation(dp(4));
-        FrameLayout.LayoutParams floatingP=new FrameLayout.LayoutParams(dp(240),dp(56),Gravity.CENTER);
-        floatingNavHost.addView(navigation,floatingP);
-        root.addView(floatingNavHost,new LinearLayout.LayoutParams(-1,dp(68)));
-        navigationInset=new View(this);navigationInset.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        root.addView(navigationInset,new LinearLayout.LayoutParams(-1,0));
+        floatingNavHost.addView(navigation,new FrameLayout.LayoutParams(-1,-1));
+        // Only the capsule itself has a hit target. No full-width transparent
+        // overlay intercepts touches or consumes measurement space.
+        FrameLayout.LayoutParams floatingP=new FrameLayout.LayoutParams(dp(240),dp(FLOAT_NAV_HEIGHT),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        floatingP.bottomMargin=dp(FLOAT_NAV_BOTTOM);
+        floatingNavHost.setElevation(dp(4));
+        root.addView(floatingNavHost,floatingP);
         config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
             int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
@@ -820,14 +847,18 @@ public class MainActivity extends AppCompatActivity {
             if(width<=0||width==previousWidth[0])return;previousWidth[0]=width;
             float widthDp=width/getResources().getDisplayMetrics().density;
             wideNav=widthDp>=600;expandedNav=widthDp>=1200;boolean expanded=widthDp>=900;
-            floatingP.width=Math.min(dp(240),Math.max(dp(144),width-dp(24)));navigation.setLayoutParams(floatingP);
+            floatingP.width=Math.min(dp(240),Math.max(dp(144),width-dp(24)));floatingNavHost.setLayoutParams(floatingP);
             sidebar.getLayoutParams().width=dp(expandedNav?216:88);sidebar.requestLayout();
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
-            int pad=dp(expanded?24:16);home.setPadding(pad,0,pad,dp(96));settings.setPadding(pad,0,pad,pad);int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,logPad);
+            pageContentPad=expanded?24:16;homeFabMargin=pageContentPad;
+            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+floatingNavClearance());settings.setPadding(pad,0,pad,pad+floatingNavClearance());int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,logPad);
+            if(wideNav&&filterRow.getParent()!=logs){detach(filterRow);logs.addView(filterRow,footerP);}
+            else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));}
+            filterRow.setPaddingRelative(0,0,wideNav?dp(68):0,0);
             toolbar.setPadding(pad,0,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56);toolbar.requestLayout();
-            fabP.setMarginEnd(pad);fabP.bottomMargin=pad;miningFab.setLayoutParams(fabP);
+            fabP.setMarginEnd(pad);fabP.bottomMargin=pad+floatingNavClearance();miningFab.setLayoutParams(fabP);
             logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
             logPanel.setPadding(dp(expanded?16:8),dp(expanded?12:8),dp(expanded?16:8),dp(8));
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
@@ -837,7 +868,7 @@ public class MainActivity extends AppCompatActivity {
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
             log.setPadding(dp(expanded?12:8),dp(8),dp(expanded?12:8),dp(8));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
-            logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
+            logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();syncNavigationInset();
             float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
             float heroDp=(expanded?(contentDp-16)*0.6f:contentDp)-40;
             boolean headerWide=heroDp>=220*Math.max(1f,getResources().getConfiguration().fontScale);
@@ -856,7 +887,7 @@ public class MainActivity extends AppCompatActivity {
             boolean editing=insets.isVisible(WindowInsetsCompat.Type.ime());
             systemBottom=bars.bottom;imeBottom=ime.bottom;
             v.setPadding(Math.max(bars.left,ime.left),bars.top,Math.max(bars.right,ime.right),v.getPaddingBottom());
-            editingIme=editing;updateNavVisibility();
+            if(editingIme!=editing)closeCopyMenu();editingIme=editing;updateNavVisibility();
             if(editing&&config.getVisibility()==View.VISIBLE){
                 config.post(()->{
                     View focused=getCurrentFocus();
@@ -938,7 +969,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview13 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview14 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -1436,7 +1467,7 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview13 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview14 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         if(bridge!=null&&bridge.enabled()&&bridgeTask==null){bridgeTask=bridge.claimManual();if(bridgeTask==null){state.setText("调试桥有待处理任务，请稍后重试");return;}}
         if(bridgeTask!=null){bridge.session(bridgeTask,session.getName());bridgeWriterSafe=true;bridgeStopReason="";}
