@@ -59,18 +59,20 @@ final class PayloadStore {
         File[] dirs=new File(c.getFilesDir(),"payloads").listFiles(d->!d.getName().startsWith(".")&&
                 (d.isDirectory()||java.nio.file.Files.isSymbolicLink(d.toPath())));
         ArrayList<File> out=new ArrayList<>();if(dirs!=null)Collections.addAll(out,dirs);
-        out.sort(Comparator.comparing(File::getName));return out;
+        out.sort((a,b)->NaturalOrder.compare(a.getName(),b.getName()));return out;
     }
     static List<Payload> list(Context c){
         ArrayList<Payload> out=new ArrayList<>();
         for(File d:installedDirs(c))if(!java.nio.file.Files.isSymbolicLink(d.toPath()))try{out.add(new Payload(d));}catch(Exception ignored){}
-        out.sort(Comparator.comparing(Payload::title));return out;
+        out.sort((a,b)->{int n=NaturalOrder.compare(a.id,b.id);if(n==0)n=NaturalOrder.compare(a.version,b.version);return n!=0?n:NaturalOrder.compare(a.dir.getName(),b.dir.getName());});return out;
     }
     private static void removeTree(File f)throws IOException{
         if(!f.exists()&&!java.nio.file.Files.isSymbolicLink(f.toPath()))return;
         if(!java.nio.file.Files.isSymbolicLink(f.toPath())&&f.isDirectory()){
+            // Imported contents may be sealed read-only. Restore directory access only
+            // inside a quarantined subtree; never follow symlinks.
+            f.setReadable(true,true);f.setWritable(true,true);f.setExecutable(true,true);
             File[] entries=f.listFiles();if(entries==null)throw new IOException("无法读取 "+f.getName());
-            f.setWritable(true,true);
             for(File e:entries)removeTree(e);
         }
         if(!f.delete()&&(f.exists()||java.nio.file.Files.isSymbolicLink(f.toPath())))throw new IOException("无法删除 "+f.getName());
@@ -87,11 +89,17 @@ final class PayloadStore {
         if(!entry.renameTo(trash))throw new IOException("无法移除载荷目录");
         try{removeTree(trash);}catch(IOException e){throw new IOException("载荷已移出列表，但残留文件清理失败："+e.getMessage(),e);}
     }
-    static void cleanTrash(Context c)throws IOException{
-        File[] dirs=new File(c.getFilesDir(),"payloads").listFiles(d->d.getName().startsWith(".delete-"));
-        if(dirs!=null)for(File d:dirs)removeTree(d);
+    static synchronized void cleanTrash(Context c)throws IOException{
+        File root=new File(c.getFilesDir(),"payloads");
+        if(!root.exists())return;
+        if(ExtremeSession.read(c)!=null)throw new IOException("请先停止后台挖矿");
+        File[] dirs=root.listFiles(d->d.getName().startsWith(".delete-")||d.getName().startsWith(".import-"));
+        if(dirs==null)throw new IOException("无法读取载荷目录");
+        ArrayList<String> failures=new ArrayList<>();
+        for(File d:dirs)try{removeTree(d);}catch(IOException e){failures.add(d.getName()+": "+e.getMessage());}
+        if(!failures.isEmpty())throw new IOException(String.join("\n",failures));
     }
-    static Payload install(Context c,InputStream raw)throws IOException,JSONException{
+    static synchronized Payload install(Context c,InputStream raw)throws IOException,JSONException{
         File root=new File(c.getFilesDir(),"payloads");if(!root.isDirectory()&&!root.mkdirs())throw new IOException("cannot create payload store");
         File tmp=new File(root,".import-"+UUID.randomUUID());if(!tmp.mkdir())throw new IOException("cannot create staging directory");
         try{

@@ -84,6 +84,8 @@ public class MainActivity extends AppCompatActivity {
     private static final int NAV_SURFACE=0xff1a2330;
     private LinearLayout insetRoot;
     private View navigationInset;
+    private FrameLayout floatingNavHost;
+    private boolean deletingPayloads=false;
     private int systemBottom=0,imeBottom=0;
     private com.google.android.material.button.MaterialButtonToggleGroup logModeGroup;
     private long lastOverviewRevision=-1,lastOverviewUi=0;
@@ -498,7 +500,7 @@ public class MainActivity extends AppCompatActivity {
         if(miningFab==null)return;
         boolean stopping=!running&&engineBusy.get();
         miningFab.setEnabled(running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null)));
-        miningFab.setText(running?"停止挖矿":stopping?"停止中…":importBusy.get()?"导入中…":"开始挖矿");
+        miningFab.setText(running?"停止挖矿":stopping?"停止中…":importBusy.get()?(deletingPayloads?"删除中…":"导入中…"):"开始挖矿");
         miningFab.setIconResource(running?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining);
         miningFab.setContentDescription(miningFab.getText());lastOverviewUi=0;refreshOverview();refreshBridgeUi();
     }
@@ -520,7 +522,7 @@ public class MainActivity extends AppCompatActivity {
         navigationInset.setVisibility(show?View.VISIBLE:View.GONE);
     }
     private void updateNavVisibility(){
-        navigation.setVisibility(!wideNav&&!editingIme?View.VISIBLE:View.GONE);
+        floatingNavHost.setVisibility(!wideNav&&!editingIme?View.VISIBLE:View.GONE);
         sidebar.setVisibility(wideNav?View.VISIBLE:View.GONE);
         rail.setVisibility(wideNav&&!expandedNav?View.VISIBLE:View.GONE);
         wideMenu.setVisibility(expandedNav?View.VISIBLE:View.GONE);
@@ -667,7 +669,7 @@ public class MainActivity extends AppCompatActivity {
         debugSwitch=new com.google.android.material.materialswitch.MaterialSwitch(this);
         debugSwitch.setText("调试模式");debugSwitch.setMinHeight(dp(48));add(runCard,debugSwitch,0);
         add(runCard,muted("通过已授权 ADB 自动运行 AMP 并回传日志，支持熄屏；启用时持续耗电。",13),4);
-        debugStatus=muted("已关闭",12);add(runCard,debugStatus,6);
+        debugStatus=muted("",12);add(runCard,debugStatus,6);debugStatus.setVisibility(View.GONE);
         debugPair=action("复制连接令牌",true);add(runCard,debugPair,8);debugPair.setVisibility(View.GONE);
         debugPair.setOnClickListener(v->{String token=bridge.token();if(token.isEmpty())return;
             ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
@@ -759,9 +761,17 @@ public class MainActivity extends AppCompatActivity {
         rail.getMenu().add(0,3,2,"日志").setIcon(R.drawable.ic_log);
         navigation.setLabelVisibilityMode(com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_UNLABELED);
         navigation.setItemIconSize(dp(24));navigation.setMinimumHeight(dp(56));navigation.setPadding(0,0,0,0);
-        navigation.setBackgroundColor(NAV_SURFACE);
-        root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(56)));
-        navigationInset=new View(this);navigationInset.setBackgroundColor(NAV_SURFACE);
+        // Preserve navigation semantics, active indicator and accessibility; use a
+        // compact floating surface as an app-specific M3 Expressive adaptation.
+        floatingNavHost=new FrameLayout(this);
+        floatingNavHost.setClipChildren(false);floatingNavHost.setClipToPadding(false);
+        navigation.setBackground(panel(NAV_SURFACE,28));
+        ViewCompat.setBackgroundTintList(navigation,ColorStateList.valueOf(NAV_SURFACE));
+        navigation.setElevation(dp(4));
+        FrameLayout.LayoutParams floatingP=new FrameLayout.LayoutParams(dp(240),dp(56),Gravity.CENTER);
+        floatingNavHost.addView(navigation,floatingP);
+        root.addView(floatingNavHost,new LinearLayout.LayoutParams(-1,dp(68)));
+        navigationInset=new View(this);navigationInset.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         root.addView(navigationInset,new LinearLayout.LayoutParams(-1,0));
         config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
@@ -780,6 +790,7 @@ public class MainActivity extends AppCompatActivity {
             if(width<=0||width==previousWidth[0])return;previousWidth[0]=width;
             float widthDp=width/getResources().getDisplayMetrics().density;
             wideNav=widthDp>=600;expandedNav=widthDp>=1200;boolean expanded=widthDp>=900;
+            floatingP.width=Math.min(dp(240),Math.max(dp(144),width-dp(24)));navigation.setLayoutParams(floatingP);
             sidebar.getLayoutParams().width=dp(expandedNav?216:88);sidebar.requestLayout();
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
@@ -893,7 +904,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview11 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview12 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -1056,7 +1067,8 @@ public class MainActivity extends AppCompatActivity {
         if(debugSwitch==null||bridge==null)return;
         boolean idle=!labStarting&&!running&&!engineBusy.get()&&!importBusy.get()&&!bridge.busy()&&!bridgeUnsafe;
         debugSwitch.setEnabled(idle);debugPair.setVisibility(bridge.enabled()?View.VISIBLE:View.GONE);
-        debugStatus.setText(bridgeUnsafe?"引擎退出未确认；请重启应用后检查":labStarting?"正在启动后台服务":!bridge.enabled()?"已关闭":bridge.busy()?"任务处理中 · "+bridge.activeId():"后台待命 · 支持熄屏 · 协议 1.0");
+        debugStatus.setVisibility(bridgeUnsafe||labStarting||bridge.enabled()?View.VISIBLE:View.GONE);
+        debugStatus.setText(bridgeUnsafe?"引擎退出未确认；请重启应用后检查":labStarting?"正在启动后台服务":!bridge.enabled()?"":bridge.busy()?"任务处理中 · "+bridge.activeId():"后台待命 · 支持熄屏 · 协议 1.0");
         if(labService!=null)labService.updateNotification(running,bridge.busy());
     }
     private void acceptBridgeTask(String id,File amp){
@@ -1099,42 +1111,187 @@ public class MainActivity extends AppCompatActivity {
         return false;
     }
     private void choosePayload(){
-        if(managementBlocked())return;
-        List<PayloadStore.Payload> items=PayloadStore.list(this);
-        String[] names=new String[items.size()];
-        for(int i=0;i<names.length;i++){PayloadStore.Payload x=items.get(i);names[i]=x.title()+(x.compatibility()==null?"":" · 不兼容");}
-        androidx.appcompat.app.AlertDialog.Builder b=new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("选择载荷")
-            .setNegativeButton("关闭",null).setNeutralButton("管理 / 删除",(dd,ww)->managePayloads());
-        if(items.isEmpty())b.setMessage("没有可用载荷；可在管理中删除损坏的载荷。");
-        else b.setItems(names,(dd,n)->{if(!managementBlocked()){chosen=items.get(n);showPayload();}});
-        b.show();
+        if(!managementBlocked())new PayloadManager().show();
     }
-    private void managePayloads(){
-        if(managementBlocked())return;
-        List<File> dirs=PayloadStore.installedDirs(this);
-        String[] names=new String[dirs.size()];
-        for(int i=0;i<names.length;i++){
-            File d=dirs.get(i);try{names[i]=new PayloadStore.Payload(d).title()+"\n"+d.getName();}
-            catch(Exception e){names[i]=d.getName()+" · 损坏载荷";}
+    // A full-screen Material page rather than a nested AlertDialog list. Checkboxes
+    // represent deletion selection; tapping a valid row selects the active payload.
+    private final class PayloadManager {
+        private final androidx.appcompat.app.AppCompatDialog dialog=
+            new androidx.appcompat.app.AppCompatDialog(MainActivity.this,R.style.Theme_CPPminer);
+        private final ArrayList<PayloadRow> all=new ArrayList<>(),visible=new ArrayList<>();
+        private final java.util.HashSet<String> checked=new java.util.HashSet<>();
+        private LinearLayout screen;
+        private ListView list;
+        private TextInputEditText search;
+        private TextView summary,empty;
+        private MaterialButton selectAll,deleteSelected,deleteAll,cleanup,close;
+        private BaseAdapter adapter;
+        private boolean busy=false;
+        private class PayloadRow {
+            final File dir;final PayloadStore.Payload payload;final String title,sub,query;
+            PayloadRow(File f){
+                dir=f;PayloadStore.Payload p=null;
+                try{if(!java.nio.file.Files.isSymbolicLink(f.toPath()))p=new PayloadStore.Payload(f);}catch(Exception ignored){}
+                payload=p;
+                title=p==null?"损坏或不完整的载荷":p.version;
+                String arch=p==null?"":p.m.optString("dsp_arch","");
+                sub=p==null?f.getName():p.coin+" · "+p.backend+(arch.isEmpty()?"":" · "+arch)+" · "+p.id+
+                    (p.compatibility()==null?"":" · 不兼容");
+                query=(title+" "+sub+" "+f.getName()).toLowerCase(Locale.ROOT);
+            }
         }
-        androidx.appcompat.app.AlertDialog.Builder b=new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("删除已安装载荷")
-            .setNegativeButton("关闭",null).setNeutralButton("清理残留",(dd,ww)->{
-                if(managementBlocked())return;
-                try{PayloadStore.cleanTrash(this);Toast.makeText(this,"残留清理完成",Toast.LENGTH_SHORT).show();}
-                catch(IOException ex){Toast.makeText(this,ex.getMessage(),Toast.LENGTH_LONG).show();}
-                managePayloads();
+        void show(){
+            screen=vertical(0);screen.setBackgroundColor(0xff10151d);
+            screen.setFocusableInTouchMode(true);
+            LinearLayout top=horizontal();top.setPadding(dp(16),dp(8),dp(16),dp(8));
+            TextView title=text("载荷管理",24);title.setTypeface(UI_BOLD);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            close=action("关闭",true);trailing(top,close,8);close.setOnClickListener(v->dialog.dismiss());add(screen,top,0);
+            LinearLayout controls=vertical(16);add(screen,controls,0);
+            TextInputLayout searchBox=new TextInputLayout(MainActivity.this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
+            searchBox.setHint("搜索版本 / 算法 / 架构");searchBox.setBoxCornerRadii(dp(16),dp(16),dp(16),dp(16));
+            search=new TextInputEditText(searchBox.getContext());search.setSingleLine(true);search.setTextSize(15);searchBox.addView(search);add(controls,searchBox,0);
+            summary=muted("",13);add(controls,summary,12);
+            LinearLayout choose=horizontal();add(controls,choose,4);
+            selectAll=action("全选当前列表",true);selectAll.setMinimumWidth(0);selectAll.setMinWidth(0);choose.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
+            cleanup=action("清理残留",true);trailing(choose,cleanup,8);
+            FrameLayout area=new FrameLayout(MainActivity.this);screen.addView(area,new LinearLayout.LayoutParams(-1,0,1));
+            list=new ListView(MainActivity.this);list.setDivider(null);list.setDividerHeight(0);list.setPadding(dp(16),0,dp(16),dp(8));list.setClipToPadding(false);
+            area.addView(list,new FrameLayout.LayoutParams(-1,-1));
+            empty=muted("暂无已安装载荷",16);empty.setGravity(Gravity.CENTER);area.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);
+            adapter=new BaseAdapter(){
+                @Override public int getCount(){return visible.size();}
+                @Override public Object getItem(int i){return visible.get(i);}
+                @Override public long getItemId(int i){return i;}
+                @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
+                    PayloadRow row=visible.get(i);
+                    boolean active=chosen!=null&&chosen.dir.getName().equals(row.dir.getName());
+                    LinearLayout outer=vertical(0);outer.setPadding(0,0,0,dp(6));
+                    MaterialCardView card=new MaterialCardView(MainActivity.this);card.setRadius(dp(16));card.setCardElevation(0);
+                    card.setCardBackgroundColor(active?0xff253b40:0xff1a2330);
+                    card.setStrokeWidth(dp(1));card.setStrokeColor(active?0xff96e1ce:0xff2b3948);
+                    outer.addView(card,new LinearLayout.LayoutParams(-1,-2));
+                    LinearLayout inner=horizontal();inner.setPadding(dp(6),dp(8),dp(12),dp(8));inner.setMinimumHeight(dp(72));card.addView(inner);
+                    com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
+                    check.setMinimumWidth(dp(48));check.setMinimumHeight(dp(48));check.setContentDescription("选中删除 "+row.title+" "+row.sub);
+                    check.setChecked(checked.contains(row.dir.getName()));check.setEnabled(!busy);
+                    inner.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
+                    LinearLayout label=vertical(0);label.setPadding(dp(4),0,dp(4),0);inner.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView name=text(row.title,17);name.setTypeface(UI_BOLD);add(label,name,0);
+                    TextView subtitle=muted(row.sub,12);subtitle.setMaxLines(3);subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);add(label,subtitle,3);
+                    if(row.payload!=null){String src=row.payload.source;add(label,muted("构建 "+src.substring(0,Math.min(12,src.length())),11),3);}
+                    MaterialButton use=action(active?"已选":"使用",!active);use.setTextSize(12);use.setMinWidth(0);use.setMinimumWidth(0);use.setPaddingRelative(dp(10),0,dp(10),0);
+                    use.setEnabled(!busy&&!active&&row.payload!=null&&row.payload.compatibility()==null);trailing(inner,use,6);
+                    check.setOnCheckedChangeListener((v,on)->{if(on)checked.add(row.dir.getName());else checked.remove(row.dir.getName());updateActions();});
+                    use.setOnClickListener(v->{
+                        if(busy||managementBlocked())return;
+                        if(!row.dir.isDirectory()){reload();return;}
+                        chosen=row.payload;showPayload();adapter.notifyDataSetChanged();
+                    });
+                    return outer;
+                }
+            };
+            list.setAdapter(adapter);
+            LinearLayout footer=vertical(16);footer.setBackgroundColor(0xff151e29);
+            LinearLayout buttons=horizontal();add(footer,buttons,0);
+            deleteSelected=action("删除所选",true);deleteSelected.setMinWidth(0);deleteSelected.setMinimumWidth(0);
+            buttons.addView(deleteSelected,new LinearLayout.LayoutParams(0,-2,1));
+            deleteAll=action("全部删除",false);deleteAll.setMinWidth(0);deleteAll.setMinimumWidth(0);deleteAll.setBackgroundTintList(ColorStateList.valueOf(0xffffb4ab));deleteAll.setTextColor(0xff690005);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMarginStart(dp(8));buttons.addView(deleteAll,p);
+            add(footer,muted("仅删除应用内载荷，不影响原始 AMP 或运行日志。",12),6);
+            add(screen,footer,0);
+            search.addTextChangedListener(new android.text.TextWatcher(){
+                @Override public void beforeTextChanged(CharSequence t,int st,int count,int after){}
+                @Override public void onTextChanged(CharSequence t,int st,int before,int count){filter();}
+                @Override public void afterTextChanged(android.text.Editable e){}
             });
-        if(dirs.isEmpty())b.setMessage("暂无已安装载荷");
-        else b.setItems(names,(dd,n)->new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("确认删除")
-            .setMessage("删除应用内部的 "+names[n]+"？原始 .amp 文件不会被删除。")
-            .setNegativeButton("取消",(x,y)->managePayloads()).setPositiveButton("删除",(x,y)->{
-                if(managementBlocked())return;
-                try{PayloadStore.deleteInstalled(this,dirs.get(n));Toast.makeText(this,"已删除",Toast.LENGTH_SHORT).show();}
-                catch(Exception ex){Toast.makeText(this,"删除结果："+ex.getMessage(),Toast.LENGTH_LONG).show();}
-                if(chosen!=null&&!chosen.dir.isDirectory())chosen=null;
-                showPayload();managePayloads();
-            }).show());
-        b.show();
+            selectAll.setOnClickListener(v->{
+                boolean selected=!visible.isEmpty();for(PayloadRow r:visible)selected&=checked.contains(r.dir.getName());
+                for(PayloadRow r:visible){if(selected)checked.remove(r.dir.getName());else checked.add(r.dir.getName());}
+                adapter.notifyDataSetChanged();updateActions();
+            });
+            deleteSelected.setOnClickListener(v->confirm(false));
+            deleteAll.setOnClickListener(v->confirm(true));
+            cleanup.setOnClickListener(v->perform(new ArrayList<>(),true));
+            dialog.setContentView(screen);dialog.setCanceledOnTouchOutside(false);dialog.show();
+            android.view.Window window=dialog.getWindow();
+            if(window!=null){
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff10151d));
+                window.setLayout(-1,-1);window.setStatusBarColor(0xff10151d);window.setNavigationBarColor(0xff151e29);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                WindowCompat.setDecorFitsSystemWindows(window,false);
+                ViewCompat.setOnApplyWindowInsetsListener(screen,(v,insets)->{
+                    Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+                    Insets ime=insets.getInsets(WindowInsetsCompat.Type.ime());
+                    v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));
+                    return WindowInsetsCompat.CONSUMED;
+                });
+                ViewCompat.requestApplyInsets(screen);
+            }
+            screen.requestFocus();reload();
+        }
+        private void reload(){
+            all.clear();java.util.HashSet<String> existing=new java.util.HashSet<>();
+            for(File f:PayloadStore.installedDirs(MainActivity.this)){all.add(new PayloadRow(f));existing.add(f.getName());}
+            all.sort((a,b)->{
+                if(a.payload==null||b.payload==null){if(a.payload!=b.payload)return a.payload==null?1:-1;return NaturalOrder.compare(a.dir.getName(),b.dir.getName());}
+                int group=NaturalOrder.compare(a.payload.id,b.payload.id);
+                if(group!=0)return group;
+                int version=NaturalOrder.compare(a.payload.version,b.payload.version);
+                return version!=0?version:NaturalOrder.compare(a.dir.getName(),b.dir.getName());
+            });
+            checked.retainAll(existing);filter();
+        }
+        private void filter(){
+            String q=search.getText()==null?"":search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            visible.clear();for(PayloadRow r:all)if(r.query.contains(q))visible.add(r);
+            empty.setText(all.isEmpty()?"暂无已安装载荷":"没有匹配的载荷");
+            adapter.notifyDataSetChanged();updateActions();
+        }
+        private void updateActions(){
+            summary.setText(busy?"正在清理载荷，请勿关闭…":"共 "+all.size()+" 个 · 显示 "+visible.size()+" 个 · 已勾选 "+checked.size()+" 个");
+            boolean every=!visible.isEmpty();for(PayloadRow r:visible)every&=checked.contains(r.dir.getName());
+            selectAll.setText(every?"取消当前全选":"全选当前列表");
+            selectAll.setEnabled(!busy&&!visible.isEmpty());deleteSelected.setEnabled(!busy&&!checked.isEmpty());deleteAll.setEnabled(!busy&&!all.isEmpty());cleanup.setEnabled(!busy);close.setEnabled(!busy);search.setEnabled(!busy);
+            dialog.setCancelable(!busy);
+        }
+        private void confirm(boolean everything){
+            if(busy||managementBlocked())return;
+            ArrayList<File> targets=new ArrayList<>();
+            // Snapshot ALL entries, not just the current filter.
+            if(everything)targets.addAll(PayloadStore.installedDirs(MainActivity.this));
+            else for(PayloadRow r:all)if(checked.contains(r.dir.getName()))targets.add(r.dir);
+            if(targets.isEmpty()){reload();return;}
+            new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                .setTitle(everything?"删除全部载荷？":"删除选中的载荷？")
+                .setMessage("将删除 "+targets.size()+" 个已安装载荷"+(everything?"（包括搜索隐藏的项目）":"")+"。原始 AMP 和运行日志不受影响。")
+                .setNegativeButton("取消",null).setPositiveButton("删除",(x,y)->perform(targets,everything)).show();
+        }
+        private void perform(ArrayList<File> targets,boolean clean){
+            if(busy||managementBlocked()||!importBusy.compareAndSet(false,true))return;
+            busy=true;deletingPayloads=true;importPayload.setEnabled(false);selectPayload.setEnabled(false);syncFab();updateActions();adapter.notifyDataSetChanged();
+            new Thread(()->{
+                ArrayList<String> failures=new ArrayList<>();int removed=0;
+                for(File f:targets){
+                    try{PayloadStore.deleteInstalled(MainActivity.this,f);removed++;}
+                    catch(Exception ex){
+                        if(!f.exists()&&!java.nio.file.Files.isSymbolicLink(f.toPath()))removed++;
+                        failures.add(f.getName()+"： "+ex.getMessage());
+                    }
+                }
+                if(clean)try{PayloadStore.cleanTrash(MainActivity.this);}catch(Exception ex){failures.add("残留清理："+ex.getMessage());}
+                final int count=removed;
+                ui.post(()->{
+                    if(chosen!=null&&!chosen.dir.isDirectory())chosen=null;
+                    deletingPayloads=false;importBusy.set(false);busy=false;
+                    if(isDestroyed())return;
+                    showPayload();importPayload.setEnabled(!running&&!engineBusy.get());selectPayload.setEnabled(!running&&!engineBusy.get());syncFab();
+                    if(dialog.isShowing()){checked.clear();reload();}
+                    if(failures.isEmpty())Toast.makeText(MainActivity.this,targets.isEmpty()?"残留清理完成":"已删除 "+count+" 个载荷",Toast.LENGTH_SHORT).show();
+                    else new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this).setTitle("已移除 "+count+" / "+targets.size()+" 个载荷")
+                        .setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("关闭",null).show();
+                });
+            },"payload-delete").start();
+        }
     }
     private void restoreExtreme(){
         if(running||engineBusy.get())return;
@@ -1214,7 +1371,7 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview11 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview12 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         if(bridge!=null&&bridge.enabled()&&bridgeTask==null){bridgeTask=bridge.claimManual();if(bridgeTask==null){state.setText("调试桥有待处理任务，请稍后重试");return;}}
         if(bridgeTask!=null){bridge.session(bridgeTask,session.getName());bridgeWriterSafe=true;bridgeStopReason="";}
