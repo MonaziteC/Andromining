@@ -74,6 +74,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout sidebar,wideMenu;
     private TextView pageTitle,sideWord;
     private LinearLayout toolbarBrand,logSearchHost;
+    private int tabletSearchWidth=320;
     private EditText logSearch;
     private ImageButton logSearchClear;
     private final MaterialButton[] sideItems=new MaterialButton[3];
@@ -287,17 +288,18 @@ public class MainActivity extends AppCompatActivity {
     // the query and log mode persist when the user switches destinations.
     private void syncLogSearchChrome(){
         if(toolbarBrand==null||logSearchHost==null||logSearch==null||toolbarStatus==null)return;
-        boolean logPage=pageId==3,expanded=logPage&&logSearch.hasFocus();
+        boolean logPage=pageId==3,expanded=logPage&&!wideNav&&logSearch.hasFocus();
         logSearchHost.setVisibility(logPage?View.VISIBLE:View.GONE);
         toolbarBrand.setVisibility(expanded?View.GONE:View.VISIBLE);
         toolbarStatus.setVisibility(expanded?View.GONE:View.VISIBLE);
         LinearLayout.LayoutParams bp=(LinearLayout.LayoutParams)toolbarBrand.getLayoutParams();
-        int w=logPage?-2:0;float weight=logPage?0f:1f;
+        int w=logPage&&!wideNav?-2:0;float weight=logPage&&!wideNav?0f:1f;
         if(bp.width!=w||bp.weight!=weight){bp.width=w;bp.weight=weight;toolbarBrand.setLayoutParams(bp);}
         LinearLayout.LayoutParams sp=(LinearLayout.LayoutParams)logSearchHost.getLayoutParams();
         int gap=logPage&&!expanded?dp(8):0;
-        if(sp.getMarginStart()!=gap||sp.getMarginEnd()!=gap){sp.setMarginStart(gap);sp.setMarginEnd(gap);logSearchHost.setLayoutParams(sp);}
-        logSearchClear.setVisibility(expanded||logSearch.length()>0?View.VISIBLE:View.GONE);
+        int sw=logPage&&wideNav?dp(tabletSearchWidth):0;float searchWeight=logPage&&wideNav?0f:1f;
+        if(sp.width!=sw||sp.weight!=searchWeight||sp.getMarginStart()!=gap||sp.getMarginEnd()!=gap){sp.width=sw;sp.weight=searchWeight;sp.setMarginStart(gap);sp.setMarginEnd(gap);logSearchHost.setLayoutParams(sp);}
+        logSearchClear.setVisibility(logPage&&(logSearch.hasFocus()||logSearch.length()>0)?View.VISIBLE:View.GONE);
         updateToolbarStatus();
     }
     private void updateToolbarStatus(){
@@ -377,6 +379,14 @@ public class MainActivity extends AppCompatActivity {
     private TextView metric(LinearLayout row,String label){
         LinearLayout item=vertical(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMarginEnd(dp(6));row.addView(item,p);
         add(item,muted(label,12),0);TextView value=text("—",20);value.setTypeface(UI_BOLD);value.setFontFeatureSettings("tnum");add(item,value,4);return value;
+    }
+    private TextView logCounter(LinearLayout row,String label){
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView caption=muted(label,12);caption.setSingleLine(true);
+        row.addView(caption,new LinearLayout.LayoutParams(-2,-2));
+        TextView value=text("0",16);value.setTypeface(UI_BOLD);value.setFontFeatureSettings("tnum");value.setSingleLine(true);
+        LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(-2,-2);vp.setMarginStart(dp(6));row.addView(value,vp);
+        return value;
     }
     private TextView sessionField(LinearLayout row,String label,int startGap){
         LinearLayout col=vertical(0);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMarginStart(dp(startGap));row.addView(col,lp);
@@ -624,7 +634,7 @@ public class MainActivity extends AppCompatActivity {
         if(logScroll!=null){
             // Only the copy FAB overlap needs scroll-end clearance now; the
             // navigation and system regions are outside the log card.
-            int bottom=wideNav||editingIme||sideBySide?0:Math.max(0,fabBottomMargin()+dp(ACTION_SIZE)-logPageBottom()-dp(6));
+            int bottom=editingIme?0:wideNav?dp(ACTION_SIZE+8):sideBySide?0:Math.max(0,fabBottomMargin()+dp(ACTION_SIZE)-logPageBottom()-dp(6));
             if(logScroll.getPaddingBottom()!=bottom){
                 logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
                 if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
@@ -829,8 +839,8 @@ public class MainActivity extends AppCompatActivity {
         // the log reader; keep a diagnostics row only on expanded displays.
         LinearLayout logPanel=vertical(0);
         logs.addView(logPanel,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout logHeader=horizontal();logHeader.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,-2));logHeader.setVisibility(View.GONE);
+        LinearLayout logHeader=horizontal();logHeader.setGravity(Gravity.CENTER_VERTICAL);
+        logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,dp(48)));
         LinearLayout logBody=new LinearLayout(this);logBody.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams logBodyP=new LinearLayout.LayoutParams(-1,0,1);logBodyP.topMargin=dp(4);logPanel.addView(logBody,logBodyP);
         logScroll=new ScrollView(this){
@@ -847,21 +857,23 @@ public class MainActivity extends AppCompatActivity {
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
         log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextColor(0xffdce6f1);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
         log.setPadding(dp(6),dp(6),dp(6),dp(6));logScroll.addView(log);
-        LinearLayout logTools=horizontal();logTools.setPadding(dp(12),dp(6),dp(12),dp(6));
+        LinearLayout logTools=horizontal();logTools.setPadding(dp(12),0,dp(12),0);
         logTools.setBackground(panel(0xff202d3b,12));
         logTools.setContentDescription("会话诊断");
-        LinearLayout passRow=horizontal();logTools.addView(passRow,new LinearLayout.LayoutParams(0,-2,1));passCount=metric(passRow,"通过记录");
-        View diagDivider1=new View(this);diagDivider1.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd1=new LinearLayout.LayoutParams(dp(1),dp(30));dd1.setMarginEnd(dp(10));logTools.addView(diagDivider1,dd1);
-        LinearLayout sumRow=horizontal();logTools.addView(sumRow,new LinearLayout.LayoutParams(0,-2,1));summaryCount=metric(sumRow,"摘要记录");
-        View diagDivider2=new View(this);diagDivider2.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd2=new LinearLayout.LayoutParams(dp(1),dp(30));dd2.setMarginEnd(dp(10));logTools.addView(diagDivider2,dd2);
-        LinearLayout issueRow=horizontal();logTools.addView(issueRow,new LinearLayout.LayoutParams(0,-2,1));issueCount=metric(issueRow,"警告 / 错误");
+        LinearLayout passRow=horizontal();logTools.addView(passRow,new LinearLayout.LayoutParams(0,-2,1));passCount=logCounter(passRow,"通过");
+        View diagDivider1=new View(this);diagDivider1.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd1=new LinearLayout.LayoutParams(dp(1),dp(20));dd1.setMarginEnd(dp(10));logTools.addView(diagDivider1,dd1);
+        LinearLayout sumRow=horizontal();logTools.addView(sumRow,new LinearLayout.LayoutParams(0,-2,1));summaryCount=logCounter(sumRow,"摘要");
+        View diagDivider2=new View(this);diagDivider2.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd2=new LinearLayout.LayoutParams(dp(1),dp(20));dd2.setMarginEnd(dp(10));logTools.addView(diagDivider2,dd2);
+        LinearLayout issueRow=horizontal();logTools.addView(issueRow,new LinearLayout.LayoutParams(0,-2,1));issueCount=logCounter(issueRow,"警告 / 错误");
         issueRow.setMinimumHeight(dp(48));issueRow.setOnClickListener(v->showWarningLog());
-        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);logHeader.addView(logTools,toolsP);
+        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),dp(48));logHeader.addView(logTools,toolsP);
         logTools.setVisibility(View.GONE);
-        // Phone filters sit directly below the app bar; tablets retain a footer.
-        LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);
-        logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(48)));
-        filterRow.setPaddingRelative(0,0,0,0);
+        // A single controls row on all sizes. On tablets the filters and
+        // diagnostics occupy opposite ends; on phones filters fill the row.
+        LinearLayout filterRow=horizontal();
+        logHeader.addView(filterRow,0,new LinearLayout.LayoutParams(0,dp(48),1));
+        View logControlsSpacer=new View(this);
+        logHeader.addView(logControlsSpacer,1,new LinearLayout.LayoutParams(0,1,1));logControlsSpacer.setVisibility(View.GONE);
         String[] modes={"精简","完整缓冲","摘要"};
         logModeGroup=segments();filterRow.addView(logModeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
         for(int i=0;i<modes.length;i++){
@@ -937,20 +949,23 @@ public class MainActivity extends AppCompatActivity {
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
             pageContentPad=expanded?24:16;fabMargin=pageContentPad;
-            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,home.getPaddingBottom());settings.setPadding(pad,0,pad,settings.getPaddingBottom());int logPad=dp(expanded?16:8);logs.setPadding(logPad,0,logPad,logPageBottom());
-            if(wideNav&&filterRow.getParent()!=logs){detach(filterRow);logs.addView(filterRow,footerP);}
-            else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(48)));}
-            filterRow.setPaddingRelative(0,0,wideNav?dp(68):0,0);
+            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,home.getPaddingBottom());settings.setPadding(pad,0,pad,settings.getPaddingBottom());int logPad=dp(wideNav?pageContentPad:8);logs.setPadding(logPad,0,logPad,logPageBottom());
+            int workspaceDp=(int)(widthDp-(wideNav?(expandedNav?216:88):0));
+            tabletSearchWidth=Math.max(144,Math.min(360,(int)(workspaceDp*0.42f)));
+            syncLogSearchChrome();
+            boolean showLogDiagnostics=wideNav&&workspaceDp>=760&&getResources().getConfiguration().fontScale<=1.30f;
+            filterRow.setLayoutParams(wideNav?new LinearLayout.LayoutParams(dp(Math.min(336,Math.max(220,workspaceDp-48))),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
+            logControlsSpacer.setVisibility(wideNav?View.VISIBLE:View.GONE);
+            logTools.setVisibility(showLogDiagnostics?View.VISIBLE:View.GONE);
             toolbar.setPadding(pad,systemTop,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56)+systemTop;toolbar.requestLayout();
             positionActionFab();
-            logTools.setVisibility(expanded?View.VISIBLE:View.GONE);logHeader.setVisibility(expanded?View.VISIBLE:View.GONE);
             logPanel.setPadding(0,0,0,0);
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
-            logBodyP.topMargin=dp(expanded?8:4);logBody.setLayoutParams(logBodyP);
-            logModeGroup.setLayoutParams(expanded?new LinearLayout.LayoutParams(dp(336),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
-            float logSp=expanded?13:12;
+            logBodyP.topMargin=dp(wideNav?8:4);logBody.setLayoutParams(logBodyP);
+            logModeGroup.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
+            float logSp=wideNav?14:12;
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
-            log.setPadding(dp(expanded?10:6),dp(6),dp(expanded?10:6),dp(6));
+            log.setPadding(dp(wideNav?12:6),dp(wideNav?10:6),dp(wideNav?12:6),dp(wideNav?10:6));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
             positionActionFab();closeCopyMenu();syncNavigationInset();
             float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
