@@ -1,0 +1,54 @@
+name: Publish Preview 14 APK once
+on:
+  push:
+    branches: [ci/preview14-apk-once]
+    paths: [.github/workflows/preview14-publish-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: andromining-preview14-publish-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MonaziteC/Andromining'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the original CI APK and publish a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=MonaziteC/Andromining
+          tag=app-v1.1-preview14
+          source=c73e99a9aa26b1fccab9e3e1d9904f99379fab38
+          apk=Andromining-1.1-preview14-Universal.apk
+          digest=cfda8d108cff3ef5c7195cde4266493099826c8e9fcc990e3a88603259557bff
+          gh api "repos/$repo/actions/runs/48247624168" | jq -e '.head_sha == "6718eae754b0cce36e334d5faca5b2490a9b1afb" and .conclusion == "success"'
+          gh run download 48247624168 --repo "$repo" --name Andromining-1.1-preview14-Universal --dir verified
+          cd verified
+          printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > release-apk-entries.txt
+          if grep -Ei 'libcppminer|libpearlx|assets/dsp-|\.amp$' release-apk-entries.txt; then exit 1; fi
+          grep -F "name='org.andromining.mobile' versionCode='630' versionName='1.1-preview14'" apk-badging.txt
+          grep -F 'TEMPORARY_DEBUG_SIGNING' signing-cert.txt
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then echo "Release already exists; no changes made"; exit 1; fi
+          if gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then echo "Tag already exists; no changes made"; exit 1; fi
+          cat > release-body.md <<'NOTES'
+          - 悬浮底栏不再占用页面布局空间。
+          - 统一算力与设备状态标题样式。
+          - 通用 APK（版本代码 630），不内置算法载荷（AMP）。
+          
+          **签名说明：** 此预发布包使用临时调试签名，不能覆盖不同签名的安装。遇到签名冲突请先保留旧应用、备份配置和日志，不要直接卸载。
+          
+          APK SHA-256: `cfda8d108cff3ef5c7195cde4266493099826c8e9fcc990e3a88603259557bff`
+          
+          [源码与许可](https://github.com/MonaziteC/Andromining/tree/c73e99a9aa26b1fccab9e3e1d9904f99379fab38) · [构建与许可附件](https://github.com/MonaziteC/Andromining/actions/runs/48247624168)
+          NOTES
+          gh release create "$tag" "$apk" --repo "$repo" --target "$source" --draft --prerelease --latest=false --title 'Andromining 1.1 Preview 14' --notes-file release-body.md
+          gh api "repos/$repo/releases" --paginate --slurp | jq -e --arg tag "$tag" --arg apk "$apk" --arg digest "sha256:$digest" '[.[][] | select(.tag_name == $tag)] | length == 1 and (.[0] | .draft and .prerelease and (.assets | length == 1 and .[0].name == $apk and .[0].size == 4483836 and .[0].digest == $digest))'
+          gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
+          gh api "repos/$repo/git/ref/tags/$tag" | jq -e --arg source "$source" '.object.type == "commit" and .object.sha == $source'
+          gh api "repos/$repo/releases/tags/$tag" | jq -e --arg apk "$apk" --arg digest "sha256:$digest" '(.draft | not) and .prerelease and (.assets | length == 1 and .[0].name == $apk and .[0].digest == $digest)'
