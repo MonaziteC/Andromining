@@ -74,6 +74,9 @@ public class MainActivity extends AppCompatActivity {
     private NavigationRailView rail;
     private LinearLayout sidebar,wideMenu;
     private TextView pageTitle,sideWord;
+    private LinearLayout toolbarBrand,logSearchHost;
+    private EditText logSearch;
+    private ImageButton logSearchClear;
     private final MaterialButton[] sideItems=new MaterialButton[3];
     private boolean expandedNav=false;
     private boolean wideNav=false, editingIme=false;
@@ -275,7 +278,32 @@ public class MainActivity extends AppCompatActivity {
     }
     private void changePageHeading(int id){
         if(pageTitle!=null)pageTitle.setText(id==1?"概览":id==2?"配置":"日志");
+        syncLogSearchChrome();
         for(int i=0;i<sideItems.length;i++){MaterialButton item=sideItems[i];if(item==null)continue;boolean checked=i+1==id;item.setSelected(checked);item.setBackgroundTintList(ColorStateList.valueOf(checked?0xff284b46:0xff17212d));item.setTextColor(checked?0xffb4f0df:0xffa6b4c4);item.setIconTint(ColorStateList.valueOf(checked?0xffb4f0df:0xffa6b4c4));}
+    }
+    // Keep search in the same app-bar row. On focus the field takes the full row;
+    // the query and log mode persist when the user switches destinations.
+    private void syncLogSearchChrome(){
+        if(toolbarBrand==null||logSearchHost==null||logSearch==null||toolbarStatus==null)return;
+        boolean logPage=pageId==3,expanded=logPage&&logSearch.hasFocus();
+        logSearchHost.setVisibility(logPage?View.VISIBLE:View.GONE);
+        toolbarBrand.setVisibility(expanded?View.GONE:View.VISIBLE);
+        toolbarStatus.setVisibility(expanded?View.GONE:View.VISIBLE);
+        LinearLayout.LayoutParams bp=(LinearLayout.LayoutParams)toolbarBrand.getLayoutParams();
+        int w=logPage?-2:0;float weight=logPage?0f:1f;
+        if(bp.width!=w||bp.weight!=weight){bp.width=w;bp.weight=weight;toolbarBrand.setLayoutParams(bp);}
+        LinearLayout.LayoutParams sp=(LinearLayout.LayoutParams)logSearchHost.getLayoutParams();
+        int gap=logPage&&!expanded?dp(8):0;
+        if(sp.getMarginStart()!=gap||sp.getMarginEnd()!=gap){sp.setMarginStart(gap);sp.setMarginEnd(gap);logSearchHost.setLayoutParams(sp);}
+        logSearchClear.setVisibility(expanded||logSearch.length()>0?View.VISIBLE:View.GONE);
+        updateToolbarStatus();
+    }
+    private void updateToolbarStatus(){
+        if(toolbarStatus==null)return;
+        String status=running?(poolConnected?(pageId==3?"● 已连接":"●  矿池已连接"):"●  运行中"):"○  未运行";
+        if(!status.contentEquals(toolbarStatus.getText()))toolbarStatus.setText(status);
+        toolbarStatus.setTextColor(running?0xff96e1ce:0xffaab8ca);
+        toolbarStatus.setContentDescription(running?(poolConnected?"矿池已连接":"运行中"):"未运行");
     }
     private void showAppVersion(){
         String version="";try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
@@ -400,7 +428,7 @@ public class MainActivity extends AppCompatActivity {
     private void refreshOverview(){
         long now=android.os.SystemClock.elapsedRealtime();
         if(now-lastOverviewUi<900)return;lastOverviewUi=now;
-        if(toolbarStatus!=null){toolbarStatus.setText(running?(poolConnected?"●  矿池已连接":"●  运行中"):"○  未运行");toolbarStatus.setTextColor(running?0xff96e1ce:0xffaab8ca);}
+        updateToolbarStatus();
         if(sessionPool!=null)sessionPool.setText(poolHost());
         if(effMetric!=null)effMetric.setText(running&&Double.isFinite(lastLive)&&Double.isFinite(lastPower)&&lastPower>0.5?fmt(lastLive/lastPower)+"/W":"—");
         long rev,issues,passes,summary;String events;
@@ -572,10 +600,11 @@ public class MainActivity extends AppCompatActivity {
             if(logPageContent.getPaddingBottom()!=bottom)logPageContent.setPadding(logPageContent.getPaddingLeft(),logPageContent.getPaddingTop(),logPageContent.getPaddingRight(),bottom);
         }
         positionActionFab(miningFab);positionActionFab(copyFab);
+        if(copyFab!=null&&copyOverlay==null)copyFab.setVisibility(editingIme?View.GONE:View.VISIBLE);
         if(logScroll!=null){
             // Only the copy FAB overlap needs scroll-end clearance now; the
             // navigation and system regions are outside the log card.
-            int bottom=wideNav?0:Math.max(0,fabBottomMargin()+dp(56)-logPageBottom()-dp(16));
+            int bottom=wideNav||editingIme?0:Math.max(0,fabBottomMargin()+dp(56)-logPageBottom()-dp(6));
             if(logScroll.getPaddingBottom()!=bottom){
                 logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
                 if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
@@ -615,9 +644,35 @@ public class MainActivity extends AppCompatActivity {
         rail=new NavigationRailView(this);rail.setBackgroundColor(0xff17212d);sidebar.addView(rail,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout workspace=vertical(0);body.addView(workspace,new LinearLayout.LayoutParams(0,-1,1));
         LinearLayout toolbar=horizontal();topBar=toolbar;toolbar.setPadding(dp(24),systemTop,dp(24),0);
-        LinearLayout brand=vertical(0);LinearLayout.LayoutParams brandP=new LinearLayout.LayoutParams(0,-2,1);toolbar.addView(brand,brandP);
+        LinearLayout brand=vertical(0);toolbarBrand=brand;LinearLayout.LayoutParams brandP=new LinearLayout.LayoutParams(0,-2,1);toolbar.addView(brand,brandP);
         pageTitle=text("概览",26);pageTitle.setTypeface(Typeface.create(UI_FONT,500,false));add(brand,pageTitle,0);pageTitle.setOnLongClickListener(v->{showAppVersion();return true;});
-        toolbarStatus=text("○  未运行",12);toolbarStatus.setPadding(dp(12),dp(8),dp(12),dp(8));toolbarStatus.setBackground(panel(0xff222f3c,14));toolbar.addView(toolbarStatus,new LinearLayout.LayoutParams(-2,-2));
+        // Compact Material search surface in the top app bar, visible on Logs only.
+        logSearchHost=horizontal();logSearchHost.setBackground(panel(0xff253140,24));
+        toolbar.addView(logSearchHost,new LinearLayout.LayoutParams(0,dp(48),1));
+        logSearch=new androidx.appcompat.widget.AppCompatEditText(this);
+        logSearch.setSingleLine(true);logSearch.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        logSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        logSearch.setTextSize(14);logSearch.setTypeface(UI_FONT);logSearch.setTextColor(0xffe2eaf4);logSearch.setHintTextColor(0xffa6b4c4);logSearch.setHint("搜索日志");
+        logSearch.setBackground(null);logSearch.setPaddingRelative(dp(12),0,dp(6),0);logSearch.setMinWidth(0);
+        android.graphics.drawable.Drawable searchIcon=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,R.drawable.ic_search_log);
+        if(searchIcon!=null){searchIcon=searchIcon.mutate();searchIcon.setTint(0xffa6b4c4);searchIcon.setBounds(0,0,dp(20),dp(20));logSearch.setCompoundDrawablesRelative(searchIcon,null,null,null);logSearch.setCompoundDrawablePadding(dp(8));}
+        logSearchHost.addView(logSearch,new LinearLayout.LayoutParams(0,-1,1));
+        logSearchClear=new androidx.appcompat.widget.AppCompatImageButton(this);
+        logSearchClear.setImageResource(R.drawable.ic_close_menu);logSearchClear.setImageTintList(ColorStateList.valueOf(0xffd5e0e8));
+        logSearchClear.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33ffffff),null,panel(0xffffffff,24)));
+        logSearchClear.setContentDescription("清除搜索并收起");logSearchClear.setTooltipText("清除搜索并收起");logSearchClear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        logSearchHost.addView(logSearchClear,new LinearLayout.LayoutParams(dp(48),-1));
+        logSearchClear.setOnClickListener(v->{logSearch.setText("");hideEditorKeyboard();root.requestFocus();syncLogSearchChrome();});
+        logSearch.setOnFocusChangeListener((v,focused)->syncLogSearchChrome());
+        logSearch.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_SEARCH){hideEditorKeyboard();root.requestFocus();syncLogSearchChrome();return true;}return false;});
+        logSearch.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){logQuery=s.toString().toLowerCase(Locale.ROOT);followLog=true;syncLogSearchChrome();refreshLog(true);}
+            public void afterTextChanged(android.text.Editable e){}
+        });
+        logSearchHost.setVisibility(View.GONE);
+        toolbarStatus=text("○  未运行",12);toolbarStatus.setSingleLine(true);toolbarStatus.setPadding(dp(10),dp(8),dp(10),dp(8));toolbarStatus.setBackground(panel(0xff222f3c,14));toolbar.addView(toolbarStatus,new LinearLayout.LayoutParams(-2,-2));
+        syncLogSearchChrome();
         workspace.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         FrameLayout frame=new FrameLayout(this);workspace.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout home=vertical(16),settings=vertical(16),logs=vertical(16);
@@ -753,21 +808,14 @@ public class MainActivity extends AppCompatActivity {
         try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
         showPayload();
 
-        // Page-level controls: search above the reader, filters and FAB below.
-        LinearLayout logPanel=vertical(8);logPanel.setBackground(panel(0xff182431,20));
+        // The top bar owns search. No nested card or extra padding surrounds
+        // the log reader; keep a diagnostics row only on expanded displays.
+        LinearLayout logPanel=vertical(0);
         logs.addView(logPanel,new LinearLayout.LayoutParams(-1,0,1));
-        // On expanded windows the search and diagnostic counters share one header.
-        LinearLayout logHeader=horizontal();logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout searchHost=vertical(0);logHeader.addView(searchHost,new LinearLayout.LayoutParams(0,-2,1));
-        EditText search=field(searchHost,"搜索日志",android.text.InputType.TYPE_CLASS_TEXT);
-        setRowGap(searchHost.getChildAt(0),0);search.setTextSize(13);
-        search.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){logQuery=s.toString().toLowerCase(Locale.ROOT);followLog=true;refreshLog(true);}
-            public void afterTextChanged(android.text.Editable e){}
-        });
+        LinearLayout logHeader=horizontal();logHeader.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,-2));logHeader.setVisibility(View.GONE);
         LinearLayout logBody=new LinearLayout(this);logBody.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams logBodyP=new LinearLayout.LayoutParams(-1,0,1);logBodyP.topMargin=dp(6);logPanel.addView(logBody,logBodyP);
+        LinearLayout.LayoutParams logBodyP=new LinearLayout.LayoutParams(-1,0,1);logBodyP.topMargin=dp(4);logPanel.addView(logBody,logBodyP);
         logScroll=new ScrollView(this){
             @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
                 int action=e.getActionMasked();
@@ -777,11 +825,11 @@ public class MainActivity extends AppCompatActivity {
                 return handled;
             }
         };
-        logScroll.setFillViewport(true);logScroll.setClipToPadding(false);logScroll.setBackground(panel(0xff151e29,12));
+        logScroll.setFillViewport(true);logScroll.setClipToPadding(false);logScroll.setBackground(panel(0xff151e29,12));logScroll.setClipToOutline(true);
         logScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->handleLogScroll(y,oldY));
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
         log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextColor(0xffdce6f1);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
-        log.setPadding(dp(8),dp(8),dp(8),dp(8));logScroll.addView(log);
+        log.setPadding(dp(6),dp(6),dp(6),dp(6));logScroll.addView(log);
         LinearLayout logTools=horizontal();logTools.setPadding(dp(12),dp(6),dp(12),dp(6));
         logTools.setBackground(panel(0xff202d3b,12));
         logTools.setContentDescription("会话诊断");
@@ -791,17 +839,16 @@ public class MainActivity extends AppCompatActivity {
         View diagDivider2=new View(this);diagDivider2.setBackgroundColor(0xff405163);LinearLayout.LayoutParams dd2=new LinearLayout.LayoutParams(dp(1),dp(30));dd2.setMarginEnd(dp(10));logTools.addView(diagDivider2,dd2);
         LinearLayout issueRow=horizontal();logTools.addView(issueRow,new LinearLayout.LayoutParams(0,-2,1));issueCount=metric(issueRow,"警告 / 错误");
         issueRow.setMinimumHeight(dp(48));issueRow.setOnClickListener(v->showWarningLog());
-        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);toolsP.setMarginStart(dp(12));logHeader.addView(logTools,toolsP);
+        LinearLayout.LayoutParams toolsP=new LinearLayout.LayoutParams(dp(352),-2);logHeader.addView(logTools,toolsP);
         logTools.setVisibility(View.GONE);
-        // Phones place the filter directly below search; the card ends above
-        // floating navigation. Tablets keep the existing footer.
+        // Phone filters sit directly below the app bar; tablets retain a footer.
         LinearLayout filterRow=horizontal();LinearLayout.LayoutParams footerP=new LinearLayout.LayoutParams(-1,dp(56));footerP.topMargin=dp(8);
-        logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));
+        logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(48)));
         filterRow.setPaddingRelative(0,0,0,0);
         String[] modes={"精简","完整缓冲","摘要"};
         logModeGroup=segments();filterRow.addView(logModeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
         for(int i=0;i<modes.length;i++){
-            MaterialButton filter=segment(modes[i],i);logFilters.add(filter);
+            MaterialButton filter=segment(modes[i],i);filter.setInsetTop(dp(4));filter.setInsetBottom(dp(4));logFilters.add(filter);
             logModeGroup.addView(filter,new LinearLayout.LayoutParams(0,dp(48),1));
         }
         logModeGroup.check(logFilters.get(0).getId());
@@ -870,20 +917,20 @@ public class MainActivity extends AppCompatActivity {
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
             updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
             pageContentPad=expanded?24:16;fabMargin=pageContentPad;
-            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+bottomOverlayClearance());settings.setPadding(pad,0,pad,pad+bottomOverlayClearance());int logPad=dp(expanded?24:12);logs.setPadding(logPad,0,logPad,logPageBottom());
+            int pad=dp(pageContentPad);home.setPadding(pad,0,pad,dp(96)+bottomOverlayClearance());settings.setPadding(pad,0,pad,pad+bottomOverlayClearance());int logPad=dp(expanded?16:8);logs.setPadding(logPad,0,logPad,logPageBottom());
             if(wideNav&&filterRow.getParent()!=logs){detach(filterRow);logs.addView(filterRow,footerP);}
-            else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(56)));}
+            else if(!wideNav&&filterRow.getParent()!=logPanel){detach(filterRow);logPanel.addView(filterRow,1,new LinearLayout.LayoutParams(-1,dp(48)));}
             filterRow.setPaddingRelative(0,0,wideNav?dp(68):0,0);
             toolbar.setPadding(pad,systemTop,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56)+systemTop;toolbar.requestLayout();
             positionActionFab(miningFab);
-            logTools.setVisibility(expanded?View.VISIBLE:View.GONE);
-            logPanel.setPadding(dp(expanded?16:8),dp(expanded?12:8),dp(expanded?16:8),dp(8));
+            logTools.setVisibility(expanded?View.VISIBLE:View.GONE);logHeader.setVisibility(expanded?View.VISIBLE:View.GONE);
+            logPanel.setPadding(0,0,0,0);
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
-            logBodyP.topMargin=dp(expanded?10:6);logBody.setLayoutParams(logBodyP);
+            logBodyP.topMargin=dp(expanded?8:4);logBody.setLayoutParams(logBodyP);
             logModeGroup.setLayoutParams(expanded?new LinearLayout.LayoutParams(dp(336),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
             float logSp=expanded?13:12;
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
-            log.setPadding(dp(expanded?12:8),dp(8),dp(expanded?12:8),dp(8));
+            log.setPadding(dp(expanded?10:6),dp(6),dp(expanded?10:6),dp(6));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
             positionActionFab(copyFab);closeCopyMenu();syncNavigationInset();
             float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
@@ -904,7 +951,8 @@ public class MainActivity extends AppCompatActivity {
             boolean editing=insets.isVisible(WindowInsetsCompat.Type.ime());
             systemTop=bars.top;systemBottom=bars.bottom;imeBottom=ime.bottom;
             v.setPadding(Math.max(bars.left,ime.left),0,Math.max(bars.right,ime.right),editing?imeBottom:0);
-            if(editingIme!=editing)closeCopyMenu();editingIme=editing;updateNavVisibility();
+            if(editingIme!=editing){closeCopyMenu();if(!editing&&logSearch!=null&&logSearch.hasFocus()){logSearch.clearFocus();root.requestFocus();}}
+            editingIme=editing;updateNavVisibility();syncLogSearchChrome();
             if(editing&&config.getVisibility()==View.VISIBLE){
                 config.post(()->{
                     View focused=getCurrentFocus();
