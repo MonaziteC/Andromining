@@ -76,7 +76,10 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout toolbarBrand,logSearchHost;
     private int tabletSearchWidth=320;
     private boolean tabletPaneAvailable=false,tabletPanePreferred=true,showInlineLogDiagnostics=false;
-    private ScrollView logSupportPane;
+    private LinearLayout logSupportPane,logControlsHeader,logFilterRow,supportTemperatureRow;
+    private View supportHvxTile,supportHmxTile,supportFallbackTile;
+    private TextView supportFallback,supportFallbackLabel;
+    private boolean tabletSingleLogBar=false;
     private LinearLayout logInlineTools;
     private MaterialButton tabletPaneToggle;
     private DashboardViews.RateChart logSupportChart;
@@ -300,13 +303,15 @@ public class MainActivity extends AppCompatActivity {
         toolbarBrand.setVisibility(expanded?View.GONE:View.VISIBLE);
         toolbarStatus.setVisibility(expanded?View.GONE:View.VISIBLE);
         LinearLayout.LayoutParams bp=(LinearLayout.LayoutParams)toolbarBrand.getLayoutParams();
-        int w=logPage&&!wideNav?-2:0;float weight=logPage&&!wideNav?0f:1f;
+        boolean integrated=logPage&&tabletSingleLogBar;
+        int w=logPage&&(!wideNav||integrated)?-2:0;float weight=logPage&&(!wideNav||integrated)?0f:1f;
         if(bp.width!=w||bp.weight!=weight){bp.width=w;bp.weight=weight;toolbarBrand.setLayoutParams(bp);}
         LinearLayout.LayoutParams sp=(LinearLayout.LayoutParams)logSearchHost.getLayoutParams();
         int gap=logPage&&!expanded?dp(8):0;
-        int sw=logPage&&wideNav?dp(tabletSearchWidth):0;float searchWeight=logPage&&wideNav?0f:1f;
+        int sw=logPage&&wideNav&&!integrated?dp(tabletSearchWidth):0;float searchWeight=logPage&&wideNav&&!integrated?0f:1f;
         if(sp.width!=sw||sp.weight!=searchWeight||sp.getMarginStart()!=gap||sp.getMarginEnd()!=gap){sp.width=sw;sp.weight=searchWeight;sp.setMarginStart(gap);sp.setMarginEnd(gap);logSearchHost.setLayoutParams(sp);}
         logSearchClear.setVisibility(logPage&&(logSearch.hasFocus()||logSearch.length()>0)?View.VISIBLE:View.GONE);
+        syncTabletLogChrome();
         updateToolbarStatus();
     }
     private void updateToolbarStatus(){
@@ -460,14 +465,22 @@ public class MainActivity extends AppCompatActivity {
     private boolean tabletSupportVisible(){
         return wideNav&&tabletPaneAvailable&&tabletPanePreferred&&logSupportPane!=null;
     }
+    private void syncTabletLogChrome(){
+        if(logControlsHeader==null||logFilterRow==null||tabletPaneToggle==null)return;
+        boolean integrated=tabletSingleLogBar,logs=pageId==3;
+        logFilterRow.setVisibility(!integrated||logs?View.VISIBLE:View.GONE);
+        tabletPaneToggle.setVisibility(wideNav&&tabletPaneAvailable&&(!integrated||logs)?View.VISIBLE:View.GONE);
+        logControlsHeader.setVisibility(integrated?View.GONE:View.VISIBLE);
+    }
     private void applyTabletLogLayout(){
         if(logSupportPane==null||tabletPaneToggle==null||logInlineTools==null)return;
         boolean show=tabletSupportVisible();
         logSupportPane.setVisibility(show?View.VISIBLE:View.GONE);
-        tabletPaneToggle.setVisibility(wideNav&&tabletPaneAvailable?View.VISIBLE:View.GONE);
-        tabletPaneToggle.setText(show?"隐藏面板":"显示面板");
+        tabletPaneToggle.setIconResource(show?R.drawable.ic_panel_collapse:R.drawable.ic_panel_expand);
         tabletPaneToggle.setContentDescription(show?"隐藏会话面板，展开日志":"显示会话面板");
-        logInlineTools.setVisibility(showInlineLogDiagnostics&&!show?View.VISIBLE:View.GONE);
+        tabletPaneToggle.setTooltipText(show?"隐藏面板":"显示面板");
+        logInlineTools.setVisibility(showInlineLogDiagnostics&&!show&&!tabletSingleLogBar?View.VISIBLE:View.GONE);
+        syncTabletLogChrome();
         if(pageId==3&&show)refreshLogSupport();
         syncNavigationInset();
     }
@@ -485,8 +498,23 @@ public class MainActivity extends AppCompatActivity {
         setSupportText(supportRate,rate==null?"—":rate.getText());
         setSupportText(supportPool,poolHost());
         ThermalMonitor.Sample sample=latestThermalSample;
-        setSupportText(supportHvx,sensorValue(sample==null?Double.NaN:sample.hvx.value,"°C"));
-        setSupportText(supportHmx,sensorValue(sample==null?Double.NaN:sample.hmx.value,"°C"));
+        double hvx=sample==null?Double.NaN:sample.hvx.value,hmx=sample==null?Double.NaN:sample.hmx.value;
+        boolean hasHvx=Double.isFinite(hvx),hasHmx=Double.isFinite(hmx);
+        setSupportText(supportHvx,sensorValue(hvx,"°C"));setSupportText(supportHmx,sensorValue(hmx,"°C"));
+        supportHvxTile.setVisibility(hasHvx?View.VISIBLE:View.GONE);supportHmxTile.setVisibility(hasHmx?View.VISIBLE:View.GONE);
+        LinearLayout.LayoutParams tempP=(LinearLayout.LayoutParams)supportHmxTile.getLayoutParams();int gap=hasHvx&&hasHmx?dp(8):0;
+        if(tempP.getMarginStart()!=gap){tempP.setMarginStart(gap);supportHmxTile.setLayoutParams(tempP);}
+        double fallback=Double.NaN;String fallbackName="";
+        if(!hasHvx&&!hasHmx&&sample!=null){
+            if(Double.isFinite(sample.nsp.value)){fallback=sample.nsp.value;fallbackName="NPU";}
+            else if(Double.isFinite(sample.cpu.value)){fallback=sample.cpu.value;fallbackName="CPU";}
+            else if(Double.isFinite(sample.gpu.value)){fallback=sample.gpu.value;fallbackName="GPU";}
+            else if(Double.isFinite(sample.battery)){fallback=sample.battery;fallbackName="电池温度";}
+        }
+        boolean hasFallback=Double.isFinite(fallback);
+        setSupportText(supportFallbackLabel,fallbackName);setSupportText(supportFallback,sensorValue(fallback,"°C"));
+        supportFallbackTile.setVisibility(hasFallback?View.VISIBLE:View.GONE);
+        supportTemperatureRow.setVisibility(hasHvx||hasHmx||hasFallback?View.VISIBLE:View.GONE);
         setSupportText(supportPower,sensorValue(sample==null?Double.NaN:Math.abs(sample.power),"W"));
         String powerNote=sample==null||!Double.isFinite(sample.power)?"暂无电池功率数据":
             ("charging".equals(sample.powerKind)?"充电":"discharging".equals(sample.powerKind)?"放电":"电池")+
@@ -498,36 +526,60 @@ public class MainActivity extends AppCompatActivity {
         supportIssues.setTextColor(issues>0?0xfff5c681:0xffe2eaf4);
         if(logSupportChart!=null&&chart!=null)logSupportChart.syncFrom(chart);
     }
-    private TextView supportRow(LinearLayout parent,String label,boolean issue){
-        LinearLayout row=horizontal();row.setMinimumHeight(dp(32));add(parent,row,0);
-        TextView caption=muted(label,13);row.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
-        TextView value=text("—",15);value.setTypeface(UI_BOLD);value.setFontFeatureSettings("tnum");value.setGravity(Gravity.END);
-        row.addView(value,new LinearLayout.LayoutParams(-2,-2));
-        if(issue){row.setMinimumHeight(dp(48));row.setContentDescription("查看警告和错误");row.setOnClickListener(x->showWarningLog());}
-        return value;
+    private LinearLayout supportTile(LinearLayout row,String label,boolean diagnostic,int gap){
+        LinearLayout tile=vertical(10);tile.setBackground(panel(0xff253140,12));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMarginStart(dp(gap));row.addView(tile,lp);
+        TextView caption=muted(label,12);caption.setSingleLine(true);caption.setEllipsize(android.text.TextUtils.TruncateAt.END);add(tile,caption,0);
+        TextView value=text("—",diagnostic?20:22);value.setTypeface(UI_BOLD);value.setFontFeatureSettings("tnum");value.setSingleLine(true);add(tile,value,3);
+        if(diagnostic){caption.setGravity(Gravity.CENTER);value.setGravity(Gravity.CENTER);}
+        return tile;
     }
-    private ScrollView createLogSupportPane(){
-        ScrollView pane=new ScrollView(this);pane.setFillViewport(true);pane.setClipToOutline(true);
-        pane.setBackground(panel(0xff1a2330,16));pane.setVerticalScrollBarEnabled(true);
-        LinearLayout content=vertical(16);pane.addView(content,new ScrollView.LayoutParams(-1,-2));
-        add(content,heading("当前会话"),0);
-        supportPayload=muted("未选择载荷",13);add(content,supportPayload,6);
-        add(content,muted("算力",12),16);
+    private TextView tileValue(LinearLayout tile){return (TextView)tile.getChildAt(1);}
+    private void supportAction(LinearLayout row,int icon,String label,boolean filled,Runnable task,int gap){
+        MaterialButton b=action("",!filled);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setPaddingRelative(0,0,0,0);b.setCornerRadius(dp(24));
+        b.setIconResource(icon);b.setIconSize(dp(24));b.setIconPadding(0);b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        b.setIconTint(ColorStateList.valueOf(filled?0xff00382e:0xffd5e0e8));
+        if(filled)b.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));
+        b.setContentDescription(label);b.setTooltipText(label);b.setOnClickListener(x->task.run());
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.setMarginStart(dp(gap));row.addView(b,lp);
+    }
+    private LinearLayout createLogSupportPane(){
+        LinearLayout pane=vertical(0);pane.setBackground(panel(0xff1a2330,16));pane.setClipToOutline(true);
+        // Title and action bar are outside the ScrollView: focus and auto-scroll
+        // of the controls can never push the session heading out of sight.
+        LinearLayout titleArea=vertical(0);titleArea.setPadding(dp(16),dp(12),dp(16),dp(8));add(pane,titleArea,0);
+        add(titleArea,heading("当前会话"),0);
+        supportPayload=muted("未选择载荷",13);supportPayload.setMaxLines(3);supportPayload.setEllipsize(android.text.TextUtils.TruncateAt.END);add(titleArea,supportPayload,4);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);
+        scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=vertical(0);content.setPadding(dp(16),0,dp(16),dp(8));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        add(content,muted("算力",12),0);
         supportRate=text("—",30);supportRate.setTypeface(UI_BOLD);supportRate.setTextColor(0xff96e1ce);supportRate.setFontFeatureSettings("tnum");add(content,supportRate,2);
         logSupportChart=new DashboardViews.RateChart(this);logSupportChart.setCompact(true);
-        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(112));cp.topMargin=dp(4);content.addView(logSupportChart,cp);
-        supportPool=muted("未配置",12);supportPool.setMaxLines(2);supportPool.setEllipsize(android.text.TextUtils.TruncateAt.END);add(content,supportPool,4);
-        separator(content,10);add(content,heading("设备状态"),0);
-        supportHvx=supportRow(content,"HVX",false);supportHmx=supportRow(content,"HMX",false);
-        supportPower=supportRow(content,"电池净功率",false);
-        supportPowerNote=muted("暂无电池功率数据",11);add(content,supportPowerNote,0);
-        separator(content,10);add(content,heading("会话诊断"),0);
-        supportPass=supportRow(content,"通过记录",false);supportSummary=supportRow(content,"摘要记录",false);supportIssues=supportRow(content,"警告 / 错误",true);
-        content.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
-        separator(content,8);
-        MaterialButton copy=action("复制完整日志",false);copy.setIconResource(R.drawable.ic_copy_menu);copy.setOnClickListener(x->copyFullLog());add(content,copy,0);
-        MaterialButton export=action("导出 .log",true);export.setIconResource(R.drawable.ic_export_log);export.setOnClickListener(x->exportLog());add(content,export,6);
-        MaterialButton summary=action("复制摘要",true);summary.setIconResource(R.drawable.ic_summary_copy);summary.setOnClickListener(x->copySummary());add(content,summary,6);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(100));cp.topMargin=dp(2);content.addView(logSupportChart,cp);
+        supportPool=muted("未配置",12);supportPool.setMaxLines(2);supportPool.setEllipsize(android.text.TextUtils.TruncateAt.END);add(content,supportPool,2);
+        separator(content,8);add(content,heading("设备状态"),0);
+        supportTemperatureRow=horizontal();add(content,supportTemperatureRow,6);
+        LinearLayout hvx=supportTile(supportTemperatureRow,"HVX",false,0),hmx=supportTile(supportTemperatureRow,"HMX",false,0),fallback=supportTile(supportTemperatureRow,"NPU",false,0);
+        supportHvxTile=hvx;supportHmxTile=hmx;supportFallbackTile=fallback;
+        supportHvx=tileValue(hvx);supportHmx=tileValue(hmx);supportFallback=tileValue(fallback);supportFallbackLabel=(TextView)fallback.getChildAt(0);
+        supportTemperatureRow.setVisibility(View.GONE);
+        LinearLayout powerRow=horizontal();add(content,powerRow,6);LinearLayout power=supportTile(powerRow,"电池净功率",false,0);supportPower=tileValue(power);
+        supportPowerNote=muted("暂无电池功率数据",11);add(power,supportPowerNote,2);
+        separator(content,8);add(content,heading("会话诊断"),0);
+        LinearLayout diagnostics=horizontal();add(content,diagnostics,6);
+        LinearLayout pass=supportTile(diagnostics,"通过",true,0),summary=supportTile(diagnostics,"摘要",true,6),issues=supportTile(diagnostics,"警告",true,6);
+        supportPass=tileValue(pass);supportSummary=tileValue(summary);supportIssues=tileValue(issues);
+        issues.setContentDescription("查看警告和错误");issues.setTooltipText("警告 / 错误");issues.setOnClickListener(x->showWarningLog());
+        LinearLayout footer=vertical(0);footer.setPadding(dp(16),dp(8),dp(16),dp(12));
+        View divider=new View(this);divider.setBackgroundColor(0xff354653);footer.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+        LinearLayout actions=horizontal();add(footer,actions,8);
+        supportAction(actions,R.drawable.ic_copy_menu,"复制完整日志",true,this::copyFullLog,0);
+        supportAction(actions,R.drawable.ic_export_log,"导出 .log",false,this::exportLog,8);
+        supportAction(actions,R.drawable.ic_summary_copy,"复制摘要",false,this::copySummary,8);
+        add(pane,footer,0);
         pane.setVisibility(View.GONE);return pane;
     }
     private int actionFabGravity(){return Gravity.BOTTOM|(wideNav?Gravity.RIGHT:Gravity.CENTER_HORIZONTAL);}
@@ -921,7 +973,7 @@ public class MainActivity extends AppCompatActivity {
         // the log reader; keep a diagnostics row only on expanded displays.
         LinearLayout logPanel=vertical(0);
         logs.addView(logPanel,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout logHeader=horizontal();logHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout logHeader=horizontal();logControlsHeader=logHeader;logHeader.setGravity(Gravity.CENTER_VERTICAL);
         logPanel.addView(logHeader,new LinearLayout.LayoutParams(-1,dp(48)));
         LinearLayout logBody=new LinearLayout(this);logBody.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams logBodyP=new LinearLayout.LayoutParams(-1,0,1);logBodyP.topMargin=dp(4);logPanel.addView(logBody,logBodyP);
@@ -954,13 +1006,15 @@ public class MainActivity extends AppCompatActivity {
         logTools.setVisibility(View.GONE);
         // A single controls row on all sizes. On tablets the filters and
         // diagnostics occupy opposite ends; on phones filters fill the row.
-        LinearLayout filterRow=horizontal();
+        LinearLayout filterRow=horizontal();logFilterRow=filterRow;
         logHeader.addView(filterRow,0,new LinearLayout.LayoutParams(0,dp(48),1));
         View logControlsSpacer=new View(this);
         logHeader.addView(logControlsSpacer,1,new LinearLayout.LayoutParams(0,1,1));logControlsSpacer.setVisibility(View.GONE);
-        tabletPaneToggle=action("隐藏面板",true);tabletPaneToggle.setTextSize(12);tabletPaneToggle.setMinWidth(0);tabletPaneToggle.setMinimumWidth(0);
-        tabletPaneToggle.setPaddingRelative(dp(10),0,dp(10),0);tabletPaneToggle.setInsetTop(dp(4));tabletPaneToggle.setInsetBottom(dp(4));
-        LinearLayout.LayoutParams toggleP=new LinearLayout.LayoutParams(-2,dp(48));toggleP.setMarginStart(dp(8));logHeader.addView(tabletPaneToggle,toggleP);
+        tabletPaneToggle=action("",true);tabletPaneToggle.setMinWidth(0);tabletPaneToggle.setMinimumWidth(0);
+        tabletPaneToggle.setPaddingRelative(0,0,0,0);tabletPaneToggle.setInsetTop(dp(4));tabletPaneToggle.setInsetBottom(dp(4));tabletPaneToggle.setStrokeWidth(0);
+        tabletPaneToggle.setIconResource(R.drawable.ic_panel_collapse);tabletPaneToggle.setIconSize(dp(24));tabletPaneToggle.setIconPadding(0);tabletPaneToggle.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        tabletPaneToggle.setIconTint(ColorStateList.valueOf(0xffaab8ca));
+        LinearLayout.LayoutParams toggleP=new LinearLayout.LayoutParams(dp(48),dp(48));toggleP.setMarginStart(dp(8));logHeader.addView(tabletPaneToggle,toggleP);
         tabletPaneToggle.setVisibility(View.GONE);
         tabletPaneToggle.setOnClickListener(x->{
             closeCopyMenu();tabletPanePreferred=!tabletPanePreferred;
@@ -1046,21 +1100,32 @@ public class MainActivity extends AppCompatActivity {
             int pad=dp(pageContentPad);home.setPadding(pad,0,pad,home.getPaddingBottom());settings.setPadding(pad,0,pad,settings.getPaddingBottom());int logPad=dp(wideNav?pageContentPad:8);logs.setPadding(logPad,0,logPad,logPageBottom());
             int workspaceDp=(int)(widthDp-(wideNav?(expandedNav?216:88):0));
             tabletSearchWidth=Math.max(144,Math.min(360,(int)(workspaceDp*0.42f)));
-            syncLogSearchChrome();
             int paneWidthDp=Math.min(340,Math.max(240,Math.round((workspaceDp-pageContentPad*2-12)*0.28f)));
             // Preserve at least 480dp for the primary reader; narrow tablet
             // windows fall back to full-width logs and the original copy FAB.
             tabletPaneAvailable=wideNav&&workspaceDp-pageContentPad*2-12-paneWidthDp>=480&&getResources().getConfiguration().fontScale<=1.40f;
             if(supportP.width!=dp(paneWidthDp)){supportP.width=dp(paneWidthDp);logSupportPane.setLayoutParams(supportP);}
             showInlineLogDiagnostics=wideNav&&workspaceDp>=(tabletPaneAvailable?880:760)&&getResources().getConfiguration().fontScale<=1.30f;
-            filterRow.setLayoutParams(wideNav?new LinearLayout.LayoutParams(dp(Math.min(336,Math.max(220,workspaceDp-48))),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
+            // One app-bar row on genuinely wide tablet workspaces. Keep the
+            // previous two-row arrangement in split-screen and at large font scales.
+            tabletSingleLogBar=wideNav&&workspaceDp-pageContentPad*2>=Math.ceil(790*Math.max(1f,getResources().getConfiguration().fontScale));
+            LinearLayout.LayoutParams filterP=wideNav?new LinearLayout.LayoutParams(dp(tabletSingleLogBar?320:Math.min(336,Math.max(220,workspaceDp-48))),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1);
+            if(tabletSingleLogBar){
+                filterP.setMarginStart(dp(16));
+                if(filterRow.getParent()!=toolbar){detach(filterRow);toolbar.addView(filterRow,1,filterP);}else filterRow.setLayoutParams(filterP);
+                if(tabletPaneToggle.getParent()!=toolbar){detach(tabletPaneToggle);toolbar.addView(tabletPaneToggle,toggleP);}
+            }else{
+                if(filterRow.getParent()!=logHeader){detach(filterRow);logHeader.addView(filterRow,0,filterP);}else filterRow.setLayoutParams(filterP);
+                if(tabletPaneToggle.getParent()!=logHeader){detach(tabletPaneToggle);logHeader.addView(tabletPaneToggle,toggleP);}
+            }
+            for(MaterialButton filter:logFilters)filter.setTextSize(wideNav?14:12);
             logControlsSpacer.setVisibility(wideNav?View.VISIBLE:View.GONE);
-            closeCopyMenu();applyTabletLogLayout();
+            syncLogSearchChrome();closeCopyMenu();applyTabletLogLayout();
             toolbar.setPadding(pad,systemTop,pad,0);pageTitle.setTextSize(expanded?26:22);toolbar.getLayoutParams().height=dp(wideNav?64:56)+systemTop;toolbar.requestLayout();
             positionActionFab();
             logPanel.setPadding(0,0,0,0);
             // Keep filters compact on wide windows; the optional supporting pane is independent.
-            logBodyP.topMargin=dp(wideNav?8:4);logBody.setLayoutParams(logBodyP);
+            logBodyP.topMargin=dp(wideNav?(tabletSingleLogBar?4:8):4);logBody.setLayoutParams(logBodyP);
             logModeGroup.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
             float logSp=wideNav?14:12;
             if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
