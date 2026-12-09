@@ -14,33 +14,48 @@ final class DashboardViews {
     static final class RateChart extends View {
         private final double[] data=new double[4096];
         private final long[] times=new long[data.length];
-        private boolean nativeMode=false;
+        private boolean nativeMode=false,compact=false;
+        private long revision=0,mirroredRevision=-1;
         private int windowSeconds=60;
         void setWindowSeconds(int seconds){windowSeconds=seconds;invalidate();}
         private int size=0,head=0;
         private long frozenAt=0;
-        void freeze(){frozenAt=android.os.SystemClock.elapsedRealtime();invalidate();}
+        void freeze(){frozenAt=android.os.SystemClock.elapsedRealtime();revision++;invalidate();}
+        void setCompact(boolean enabled){compact=enabled;invalidate();}
+        // Both charts are UI-thread-owned. Mirror data only when samples/reset/freeze change.
+        void syncFrom(RateChart source){
+            if(mirroredRevision!=source.revision){
+                System.arraycopy(source.data,0,data,0,data.length);System.arraycopy(source.times,0,times,0,times.length);
+                size=source.size;head=source.head;frozenAt=source.frozenAt;nativeMode=source.nativeMode;mirroredRevision=source.revision;
+            }
+            invalidate();
+        }
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Typeface chartFont=Typeface.create("sans-serif-condensed",Typeface.NORMAL);
         private final Path line=new Path(),area=new Path();
         RateChart(Context c){super(c);setNativeMode(false);}
-        void setNativeMode(boolean mode){nativeMode=mode;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
-        void reset(){size=head=0;frozenAt=0;invalidate();}
+        void setNativeMode(boolean mode){nativeMode=mode;revision++;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
+        void reset(){size=head=0;frozenAt=0;revision++;invalidate();}
         void add(double x,long at){if(!Double.isFinite(x)||x<0||at<=0)return;
             if(size>0&&at<=times[(head+data.length-1)%data.length])return;
-            data[head]=x;times[head]=at;head=(head+1)%data.length;size=Math.min(size+1,data.length);invalidate();}
+            data[head]=x;times[head]=at;head=(head+1)%data.length;size=Math.min(size+1,data.length);revision++;invalidate();}
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
             float left=dp(getContext(),4),right=getWidth()-dp(getContext(),45),top=dp(getContext(),24),bottom=getHeight()-dp(getContext(),23);
             if(right<=left||bottom<=top)return;
             int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
             p.setStyle(Paint.Style.FILL);p.setTypeface(chartFont);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
-            c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
+            c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(compact?"":nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
             long now=frozenAt>0?frozenAt:android.os.SystemClock.elapsedRealtime();
             while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
             double max=0;int visible=0;
             for(int i=0;i<size;i++){int k=(head-size+i+data.length)%data.length;if(times[k]>=now-windowSeconds*1000L){visible++;max=Math.max(max,data[k]);}}
             if(visible==0){
+                if(compact){
+                    p.setTextAlign(Paint.Align.CENTER);p.setTextSize(dp(getContext(),12));p.setAlpha(150);
+                    c.drawText("暂无吞吐采样",getWidth()/2f,(top+bottom)/2f,p);
+                    p.setTextAlign(Paint.Align.LEFT);p.setAlpha(255);return;
+                }
                 // Center the two-line block inside the FULL chart width, not the axis-reserved plot.
                 float centerX=getWidth()/2f,centerY=(top+getHeight()-dp(getContext(),4))/2f;
                 p.setTextAlign(Paint.Align.CENTER);p.setTextSize(dp(getContext(),14));Paint.FontMetrics first=p.getFontMetrics();
