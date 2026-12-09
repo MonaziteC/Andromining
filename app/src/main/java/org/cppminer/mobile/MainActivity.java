@@ -598,8 +598,7 @@ public class MainActivity extends AppCompatActivity {
         String soc=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL:Build.HARDWARE;
         LinearLayout hero=card(homeLeft,0);
         LinearLayout rateHeader=horizontal();add(hero,rateHeader,0);
-        rateCaption=muted("算力",13);
-        rateCaption.setTextSize(16);rateCaption.setSingleLine(true);
+        rateCaption=heading("算力");rateCaption.setSingleLine(true);
         rateHeader.addView(rateCaption,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout ranges=horizontal();
         com.google.android.material.button.MaterialButtonToggleGroup rangeGroup=segments();
@@ -648,7 +647,7 @@ public class MainActivity extends AppCompatActivity {
             if(fabScrollDelta[0]>=dp(16)){fabScrollDelta[0]=0;if(miningFab.isExtended())miningFab.shrink();}
             else if(fabScrollDelta[0]<=-dp(16)){fabScrollDelta[0]=0;if(!miningFab.isExtended())miningFab.extend();}
         });
-        LinearLayout dev=card(homeRight,0);add(dev,heading("设备与热状态"),0);
+        LinearLayout dev=card(homeRight,0);add(dev,heading("设备状态"),0);
         hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
         sensors=new DashboardViews.SensorGrid(this);add(dev,sensors,12);
         LinearLayout sessionCard=card(homeRight,16);add(sessionCard,heading("当前计算会话"),0);
