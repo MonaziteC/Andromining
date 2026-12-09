@@ -138,6 +138,12 @@ public class MainActivity extends AppCompatActivity {
     private final StringBuilder logTail=new StringBuilder(), summaryTail=new StringBuilder(), displayTail=new StringBuilder();
     private static final int LOG_LIMIT=262144, SUMMARY_LIMIT=131072, DISPLAY_LIMIT=16384;
     private long logRevision=0, shownRevision=-1;
+    // All render state is UI-thread-owned. At most one background render in flight.
+    private boolean logRenderBusy=false,logRenderPending=false;
+    private int logRenderEpoch=0;
+    private String renderedRaw=null,renderedQuery="";
+    private int renderedMode=-1;
+    private android.text.PrecomputedText.Params renderedMetrics;
     private String lastBench="";
     private final AtomicBoolean statsBusy=new AtomicBoolean(false);
     private volatile boolean nativeRateExpected=false;
@@ -260,7 +266,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMarginStart(dp(space));parent.addView(child,p);
     }
     private void changePageHeading(int id){
-        if(pageTitle!=null)pageTitle.setText(id==1?"实时概览":id==2?"计算配置":"运行日志");
+        if(pageTitle!=null)pageTitle.setText(id==1?"概览":id==2?"配置":"日志");
         for(int i=0;i<sideItems.length;i++){MaterialButton item=sideItems[i];if(item==null)continue;boolean checked=i+1==id;item.setSelected(checked);item.setBackgroundTintList(ColorStateList.valueOf(checked?0xff284b46:0xff17212d));item.setTextColor(checked?0xffb4f0df:0xffa6b4c4);item.setIconTint(ColorStateList.valueOf(checked?0xffb4f0df:0xffa6b4c4));}
     }
     private void showAppVersion(){
@@ -349,11 +355,9 @@ public class MainActivity extends AppCompatActivity {
         if(!Double.isFinite(value)||value<0)return;
         lastLive=value;sessionPeak=Double.isFinite(sessionPeak)?Math.max(sessionPeak,value):value;
         if(peakMetric!=null)peakMetric.setText(fmt(sessionPeak));
-        if(rateCaption!=null)rateCaption.setText("实际挖矿吞吐");
     }
     private void resetMetrics(){
         sessionPeak=lastLive=Double.NaN;poolConnected=false;
-        if(rateCaption!=null)rateCaption.setText("实际挖矿吞吐");
         if(avgMetric!=null){avgMetric.setText("—");peakMetric.setText("—");sharesMetric.setText("—");effMetric.setText("—");}
     }
     private static boolean isIssue(String line){
@@ -404,6 +408,7 @@ public class MainActivity extends AppCompatActivity {
     private com.google.android.material.floatingactionbutton.FloatingActionButton newLogFab(int icon,String description){
         com.google.android.material.floatingactionbutton.FloatingActionButton fab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
         fab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        fab.setShapeAppearanceModel(fab.getShapeAppearanceModel().toBuilder().setAllCornerSizes(new com.google.android.material.shape.RelativeCornerSize(0.5f)).build());
         fab.setImageResource(icon);fab.setImageTintList(ColorStateList.valueOf(0xff00382e));
         fab.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));fab.setContentDescription(description);return fab;
     }
@@ -553,7 +558,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout workspace=vertical(0);body.addView(workspace,new LinearLayout.LayoutParams(0,-1,1));
         LinearLayout toolbar=horizontal();toolbar.setPadding(dp(24),0,dp(24),0);
         LinearLayout brand=vertical(0);LinearLayout.LayoutParams brandP=new LinearLayout.LayoutParams(0,-2,1);toolbar.addView(brand,brandP);
-        pageTitle=text("实时概览",26);pageTitle.setTypeface(Typeface.create(UI_FONT,500,false));add(brand,pageTitle,0);pageTitle.setOnLongClickListener(v->{showAppVersion();return true;});
+        pageTitle=text("概览",26);pageTitle.setTypeface(Typeface.create(UI_FONT,500,false));add(brand,pageTitle,0);pageTitle.setOnLongClickListener(v->{showAppVersion();return true;});
         toolbarStatus=text("○  未运行",12);toolbarStatus.setPadding(dp(12),dp(8),dp(12),dp(8));toolbarStatus.setBackground(panel(0xff222f3c,14));toolbar.addView(toolbarStatus,new LinearLayout.LayoutParams(-2,-2));
         workspace.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         FrameLayout frame=new FrameLayout(this);workspace.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
@@ -569,17 +574,20 @@ public class MainActivity extends AppCompatActivity {
         String soc=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL:Build.HARDWARE;
         LinearLayout hero=card(homeLeft,0);
         LinearLayout rateHeader=horizontal();add(hero,rateHeader,0);
-        rateCaption=muted("实际挖矿吞吐",13);
-        rateHeader.addView(rateCaption,new LinearLayout.LayoutParams(0,-2,1));
+        rateCaption=muted("算力",13);
+        rateCaption.setTextSize(16);rateCaption.setSingleLine(true);
+        rateHeader.addView(rateCaption,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout ranges=horizontal();
         com.google.android.material.button.MaterialButtonToggleGroup rangeGroup=segments();
         int[] windows={60,300,900};String[] labels={"60秒","5分钟","15分钟"};
         for(int i=0;i<windows.length;i++){
             MaterialButton rb=segment(labels[i],windows[i]);
-            rangeGroup.addView(rb,new LinearLayout.LayoutParams(-2,dp(48)));
+            rb.setTextSize(13);rb.setPaddingRelative(dp(4),0,dp(4),0);
+            rangeGroup.addView(rb,new LinearLayout.LayoutParams(0,dp(48),1));
             if(i==0)rangeGroup.check(rb.getId());
         }
-        ranges.addView(rangeGroup);LinearLayout.LayoutParams rangeP=new LinearLayout.LayoutParams(-2,-2);rangeP.setMarginStart(dp(4));rateHeader.addView(ranges,rangeP);
+        ranges.addView(rangeGroup,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams rangeP=new LinearLayout.LayoutParams(0,-2,1);rangeP.setMarginStart(dp(8));rateHeader.addView(ranges,rangeP);
         rate=text("—",44);rate.setTypeface(UI_BOLD);rate.setFontFeatureSettings("tnum");add(hero,rate,12);
         state=muted("未运行",13);add(hero,state,4);
         chart=new DashboardViews.RateChart(this);hero.addView(chart,new LinearLayout.LayoutParams(-1,dp(200)));
@@ -593,12 +601,29 @@ public class MainActivity extends AppCompatActivity {
         MaterialButton eventDetail=action("查看原文",true);eventDetail.setTextSize(12);eventDetail.setOnClickListener(v->showEventDetails());trailing(eventHeader,eventDetail,8);
         separator(events,8);eventsView=muted("暂无运行事件",14);eventsView.setLineSpacing(dp(3),1f);eventsView.setMaxLines(9);add(events,eventsView,0);
         miningFab=new ExtendedFloatingActionButton(this);miningFab.setText("开始挖矿");miningFab.setTypeface(UI_FONT);miningFab.setIconSize(dp(24));
+        miningFab.setShapeAppearanceModel(miningFab.getShapeAppearanceModel().toBuilder().setAllCornerSizes(new com.google.android.material.shape.RelativeCornerSize(0.5f)).build());
+        miningFab.setInsetTop(0);miningFab.setInsetBottom(0);miningFab.setMinHeight(dp(56));miningFab.setMinimumHeight(dp(56));
+        miningFab.setPaddingRelative(dp(16),0,dp(20),0);miningFab.setIconPadding(dp(8));
         miningFab.setBackgroundTintList(ColorStateList.valueOf(MaterialColors.getColor(miningFab,androidx.appcompat.R.attr.colorPrimary,0xff93e3cf)));
         int onPrimary=MaterialColors.getColor(miningFab,com.google.android.material.R.attr.colorOnPrimary,0xff00382e);
         miningFab.setTextColor(onPrimary);miningFab.setIconTint(ColorStateList.valueOf(onPrimary));
-        FrameLayout.LayoutParams fabP=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
+        FrameLayout.LayoutParams fabP=new FrameLayout.LayoutParams(-2,dp(56),Gravity.BOTTOM|Gravity.END);
         fabP.setMarginEnd(dp(16));fabP.bottomMargin=dp(16);homeFrame.addView(miningFab,fabP);
         miningFab.setOnClickListener(v->{if(running)halt("手动停止");else begin();});syncFab();
+        // Fixed trailing edge; direction hysteresis prevents flicker on tiny deltas.
+        final int[] fabScrollDelta={0};
+        dashboard.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            if(pageId!=1||miningFab==null)return;
+            int delta=y-oldY;
+            if(y<=dp(2)||!dashboard.canScrollVertically(1)){
+                fabScrollDelta[0]=0;if(!miningFab.isExtended())miningFab.extend();return;
+            }
+            if(delta==0)return;
+            if((delta>0)!=(fabScrollDelta[0]>0))fabScrollDelta[0]=0;
+            fabScrollDelta[0]+=delta;
+            if(fabScrollDelta[0]>=dp(16)){fabScrollDelta[0]=0;if(miningFab.isExtended())miningFab.shrink();}
+            else if(fabScrollDelta[0]<=-dp(16)){fabScrollDelta[0]=0;if(!miningFab.isExtended())miningFab.extend();}
+        });
         LinearLayout dev=card(homeRight,0);add(dev,heading("设备与热状态"),0);
         hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
         sensors=new DashboardViews.SensorGrid(this);add(dev,sensors,12);
@@ -718,7 +743,7 @@ public class MainActivity extends AppCompatActivity {
         logScroll.setFillViewport(true);logScroll.setBackground(panel(0xff151e29,12));
         logScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->handleLogScroll(y,oldY));
         logBody.addView(logScroll,new LinearLayout.LayoutParams(0,-1,1));
-        log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
+        log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextColor(0xffdce6f1);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
         log.setPadding(dp(8),dp(8),dp(8),dp(8));logScroll.addView(log);
         LinearLayout logTools=horizontal();logTools.setPadding(dp(12),dp(6),dp(12),dp(6));
         logTools.setBackground(panel(0xff202d3b,12));
@@ -778,7 +803,12 @@ public class MainActivity extends AppCompatActivity {
             int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
             homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);closeCopyMenu();logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);
-            if(id==3){lastOverviewUi=0;refreshOverview();refreshLog(true);}else{logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;}return true;
+            if(id==3){
+                // Show cached text immediately; do not rebuild the log in navigation callback.
+                logFrame.post(()->{if(pageId==3&&!isDestroyed()){refreshOverview();refreshLog(false);}});
+            }else{logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;}
+            if(id==1){fabScrollDelta[0]=0;if(!miningFab.isExtended())miningFab.extend();}
+            return true;
         };
         navigation.setOnItemSelectedListener(listener);rail.setOnItemSelectedListener(listener);setupWideMenu();
         ColorStateList navColors=new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xffa9e9d8,0xffaab8ca});
@@ -803,14 +833,18 @@ public class MainActivity extends AppCompatActivity {
             // The reader uses the whole workspace on tablets; avoid oversized segmented buttons.
             logBodyP.topMargin=dp(expanded?10:6);logBody.setLayoutParams(logBodyP);
             logModeGroup.setLayoutParams(expanded?new LinearLayout.LayoutParams(dp(336),dp(48)):new LinearLayout.LayoutParams(0,dp(48),1));
-            log.setTextSize(expanded?13:12);
+            float logSp=expanded?13:12;
+            if(Math.abs(log.getTextSize()-logSp*getResources().getDisplayMetrics().scaledDensity)>0.5f){log.setTextSize(logSp);shownRevision=-1;++logRenderEpoch;}
             log.setPadding(dp(expanded?12:8),dp(8),dp(expanded?12:8),dp(8));
             if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
             logFabMargin=expanded?24:12;copyFab.setLayoutParams(logFabParams());closeCopyMenu();
-            boolean headerWide=widthDp>=300*Math.max(1f,getResources().getConfiguration().fontScale);
+            float contentDp=widthDp-(wideNav?(expandedNav?216:88):0)- (expanded?48:32);
+            float heroDp=(expanded?(contentDp-16)*0.6f:contentDp)-40;
+            boolean headerWide=heroDp>=220*Math.max(1f,getResources().getConfiguration().fontScale);
             rateHeader.setOrientation(headerWide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);rateHeader.setGravity(Gravity.CENTER_VERTICAL);
-            rateCaption.setLayoutParams(headerWide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,-2);if(headerWide)rp.setMarginStart(dp(4));else rp.topMargin=dp(4);ranges.setLayoutParams(rp);
+            rateCaption.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams rp=headerWide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+            if(headerWide)rp.setMarginStart(dp(8));else rp.topMargin=dp(4);ranges.setLayoutParams(rp);
             chart.getLayoutParams().height=dp(expanded?216:180);chart.requestLayout();
         });
         // Consume insets at the root so Material children do not add them again.
@@ -904,7 +938,7 @@ public class MainActivity extends AppCompatActivity {
         File engine=new File(session,"engine.log"),events=new File(session,"app.log");
         long engineBytes=engine.length(),eventBytes;
         synchronized(logLock){eventBytes=events.length();}
-        out.write(("[Andromining] 1.1-preview12 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("[Andromining] 1.1-preview13 full log snapshot "+session.getName()+"\n--- ENGINE stdout/stderr ---\n").getBytes(StandardCharsets.UTF_8));
         copyLogBytes(engine,out,engineBytes);
         out.write("\n--- APP lifecycle / sensor log (Unix ms) ---\n".getBytes(StandardCharsets.UTF_8));
         copyLogBytes(events,out,eventBytes);
@@ -983,47 +1017,78 @@ public class MainActivity extends AppCompatActivity {
         }catch(IOException ex){Toast.makeText(this,"导出失败："+ex.getMessage(),Toast.LENGTH_LONG).show();}
     }
 
+    private static android.text.PrecomputedText prepareLog(String display,int mode,String query,android.text.PrecomputedText.Params metrics){
+        if(mode==3||!query.isEmpty()){
+            StringBuilder filtered=new StringBuilder();
+            for(String line:display.split("\\n")){
+                if((mode!=3||isIssue(line))&&(query.isEmpty()||line.toLowerCase(Locale.ROOT).contains(query)))filtered.append(line).append('\n');
+            }
+            display=filtered.toString();
+        }
+        String[] lines=display.split("\\n");int from=Math.max(0,lines.length-600);
+        android.text.SpannableStringBuilder styled=new android.text.SpannableStringBuilder();
+        for(int i=from;i<lines.length;i++){
+            String line=lines[i];if(line.isEmpty())continue;
+            int start=styled.length();String number=Integer.toString(i+1);
+            for(int z=number.length();z<4;z++)styled.append('0');
+            styled.append(number).append("  ");
+            styled.setSpan(new android.text.style.ForegroundColorSpan(0xff72869a),start,styled.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            int body=styled.length();styled.append(line).append('\n');
+            int tone=isIssue(line)?0xfff5c681:line.contains("PASS")?0xff96e1ce:(line.startsWith("[RATE")||line.startsWith("吞吐"))?0xffb6c9ef:0xffdce6f1;
+            if(tone!=0xffdce6f1)styled.setSpan(new android.text.style.ForegroundColorSpan(tone),body,styled.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        CharSequence result=styled.length()==0?(query.isEmpty()?"暂无日志 · 启动计算后显示实时输出":"未找到匹配的日志"):styled;
+        return android.text.PrecomputedText.create(result,metrics);
+    }
     private void refreshLog(boolean force){
-        if(log==null)return;
-        String display=null,bench="";
-        synchronized(logLock){
-            if(logScroll.isShown()&&followLog&&!logFingerDown&&(force||!logTailLayoutPending)&&(force||shownRevision!=logRevision)){
-                display=(logMode==1||logMode==3?logTail:logMode==2?summaryTail:displayTail).toString();
-                shownRevision=logRevision;
-            }
-            if(!lastBench.isEmpty()){bench=lastBench;lastBench="";}
-        }
-        if(display!=null){
-            if(logMode==3||!logQuery.isEmpty()){
-                StringBuilder filtered=new StringBuilder();
-                for(String line:display.split("\\n")){
-                    String low=line.toLowerCase(Locale.ROOT);
-                    boolean issue=isIssue(line);
-                    if((logMode!=3||issue)&&(logQuery.isEmpty()||low.contains(logQuery)))filtered.append(line).append('\n');
-                }display=filtered.toString();
-            }
-            // Limit screen rendering only; persistent log and clipboard remain unchanged.
-            String[] visible=display.split("\\n");int from=Math.max(0,visible.length-600);
-            android.text.SpannableStringBuilder styled=new android.text.SpannableStringBuilder();
-            for(int i=from;i<visible.length;i++){
-                String line=visible[i];if(line.isEmpty())continue;
-                int start=styled.length();styled.append(String.format(Locale.US,"%04d  ",i+1));
-                styled.setSpan(new android.text.style.ForegroundColorSpan(0xff72869a),start,styled.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                int bodyStart=styled.length();styled.append(line).append('\n');
-                int tone=isIssue(line)?0xfff5c681:line.contains("PASS")?0xff96e1ce:(line.startsWith("[RATE")||line.startsWith("吞吐"))?0xffb6c9ef:0xffdce6f1;
-                styled.setSpan(new android.text.style.ForegroundColorSpan(tone),bodyStart,styled.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            log.setText(styled.length()==0?(logQuery.isEmpty()?"暂无日志 · 启动计算后显示实时输出":"未找到匹配的日志"):styled);
-            scrollLatestAfterLayout();
-        }
+        if(log==null||isDestroyed())return;
+        if(force){++logRenderEpoch;shownRevision=-1;}
+        String bench="";
+        long revision;
+        synchronized(logLock){revision=logRevision;if(!lastBench.isEmpty()){bench=lastBench;lastBench="";}}
         if(diagnostic&&!bench.isEmpty()){
             Matcher m=benchRate.matcher(bench);
             if(m.find()){rate.setText(fmt(Double.parseDouble(m.group(1))*1e9));state.setText("正确性测试通过");details.setText(bench);}
         }
+        if(pageId!=3||!logScroll.isShown()||!followLog||logFingerDown||(!force&&logTailLayoutPending)||shownRevision==revision)return;
+        if(logRenderBusy){logRenderPending=true;return;}
+        final int epoch=logRenderEpoch,mode=logMode;
+        final String query=logQuery,previous=renderedRaw;
+        final android.text.PrecomputedText.Params metrics=log.getTextMetricsParams();
+        final boolean sameConfig=mode==renderedMode&&query.equals(renderedQuery)&&metrics.equals(renderedMetrics);
+        logRenderBusy=true;logRenderPending=false;
+        new Thread(()->{
+            long rev;String source;
+            synchronized(logLock){
+                rev=logRevision;
+                source=(mode==1||mode==3?logTail:mode==2?summaryTail:displayTail).toString();
+            }
+            final boolean unchanged=sameConfig&&source.equals(previous);
+            android.text.PrecomputedText ready=null;
+            if(!unchanged)try{ready=prepareLog(source,mode,query,metrics);}
+            catch(RuntimeException ex){android.util.Log.w("Andromining","Log precompute failed",ex);}
+            final android.text.PrecomputedText result=ready;
+            final long targetRevision=rev;
+            ui.post(()->{
+                logRenderBusy=false;
+                boolean retry=logRenderPending;logRenderPending=false;
+                if(isDestroyed())return;
+                boolean valid=epoch==logRenderEpoch&&pageId==3&&logScroll.isShown()&&followLog&&!logFingerDown&&mode==logMode&&query.equals(logQuery)&&metrics.equals(log.getTextMetricsParams());
+                if(valid&&(unchanged||result!=null)){
+                    if(!unchanged){
+                        log.setText(result);
+                        renderedRaw=source;renderedMode=mode;renderedQuery=query;renderedMetrics=metrics;
+                        scrollLatestAfterLayout();
+                    }
+                    shownRevision=targetRevision;
+                }else if(epoch!=logRenderEpoch)retry=true;
+                if(retry&&pageId==3&&followLog&&!logFingerDown)logScroll.post(()->refreshLog(false));
+            });
+        },"log-render").start();
     }
     private void resetLog(){
         synchronized(logLock){logTail.setLength(0);summaryTail.setLength(0);displayTail.setLength(0);lastBench="";sessionPasses=sessionSummaries=sessionIssues=0;eventRaw.clear();eventLabels.clear();++logRevision;shownRevision=-1;}
-        followLog=true;logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;log.setText("");resetMetrics();lastOverviewRevision=-1;
+        followLog=true;logFingerDown=false;logTailLayoutPending=false;++logTailGeneration;++logRenderEpoch;renderedRaw=null;renderedMode=-1;renderedMetrics=null;log.setText("");resetMetrics();lastOverviewRevision=-1;
     }
     private void showPayload(){
         PayloadStore.Payload p=chosen;
@@ -1371,7 +1436,7 @@ public class MainActivity extends AppCompatActivity {
         getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
-        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview12 START payload="+p.title()+" source="+p.source);}
+        try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview13 START payload="+p.title()+" source="+p.source);}
         catch(IOException ex){state.setText("无法创建持久日志："+ex.getMessage());return;}
         if(bridge!=null&&bridge.enabled()&&bridgeTask==null){bridgeTask=bridge.claimManual();if(bridgeTask==null){state.setText("调试桥有待处理任务，请稍后重试");return;}}
         if(bridgeTask!=null){bridge.session(bridgeTask,session.getName());bridgeWriterSafe=true;bridgeStopReason="";}
@@ -1501,7 +1566,7 @@ public class MainActivity extends AppCompatActivity {
         if(runExtreme){stopService(new Intent(this,DspService.class));runExtreme=false;extremeToken="";}
         ++generation; ++attemptId; running=false; poolConnected=false; backend=""; nativeRateExpected=false; ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);refreshLog(true);
         Process p=process; process=null; if(p!=null)p.destroyForcibly();
-        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));rateCaption.setText("最后一次吞吐");}else if(!diagnostic){rate.setText("—");rateCaption.setText("实际挖矿吞吐");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        chart.freeze();state.setText(reason);if(Double.isFinite(lastLive)){rate.setText(fmt(lastLive));}else if(!diagnostic){rate.setText("—");} syncFab();pool.setEnabled(true);wallet.setEnabled(true);importPayload.setEnabled(!engineBusy.get());selectPayload.setEnabled(!engineBusy.get());syncFab();extremeSwitch.setEnabled(!engineBusy.get());getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     // Window-local only: prevent automatic screen timeout while the mining
     // activity is visible. Never wake the display or defeat manual locking.
