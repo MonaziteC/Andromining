@@ -1085,7 +1085,7 @@ public class MainActivity extends AppCompatActivity {
             public void onTextChanged(CharSequence t,int start,int before,int count){if(!applyingAccount)saveAccount();}
             public void afterTextChanged(android.text.Editable e){}
         };pool.addTextChangedListener(autoSave);wallet.addTextChangedListener(autoSave);
-        LinearLayout accountActions=horizontal();add(form,accountActions,12);
+        LinearLayout accountActions=horizontal();accountActions.setBaselineAligned(false);add(form,accountActions,12);
         importAccountButton=action("导入配置",true);configActionIcon(importAccountButton,R.drawable.ic_clipboard_import);importAccountButton.setOnClickListener(x->importAccountClipboard());
         accountActions.addView(importAccountButton,new LinearLayout.LayoutParams(0,dp(48),1));
         ClipboardRippleButton exportAccount=new ClipboardRippleButton("导出配置","已导出",R.drawable.ic_clipboard_export,"配置已导出至剪贴板");styleAction(exportAccount,"导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
@@ -1093,9 +1093,18 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
         LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
         TextView selectedLabel=muted("当前载荷",12);selectedLabel.setTextColor(0xffa9e9d8);add(payloadInfo,selectedLabel,0);payloadLabel=text("未选择载荷",15);add(payloadInfo,payloadLabel,6);
-        LinearLayout payloadActions=new LinearLayout(this);payloadActions.setOrientation(LinearLayout.HORIZONTAL);add(payloadCard,payloadActions,8);
-        importPayload=action("导入 AMP",true);configActionIcon((MaterialButton)importPayload,R.drawable.ic_amp_import);payloadActions.addView(importPayload,new LinearLayout.LayoutParams(0,-2,1));
-        selectPayload=action("管理载荷",true);configActionIcon((MaterialButton)selectPayload,R.drawable.ic_payload_manage);selectPayload.setTextColor(0xffdce6f1);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
+        // Equal-height action slots, not text-baseline alignment: mixed
+        // Latin/CJK labels can have different baselines and measured heights.
+        LinearLayout payloadActions=horizontal();payloadActions.setBaselineAligned(false);
+        add(payloadCard,payloadActions,8);
+        importPayload=action("导入 AMP",true);configActionIcon((MaterialButton)importPayload,R.drawable.ic_amp_import);
+        selectPayload=action("管理载荷",true);configActionIcon((MaterialButton)selectPayload,R.drawable.ic_payload_manage);selectPayload.setTextColor(0xffdce6f1);
+        int payloadActionHeight=dp(Math.max(48,Math.round(48*Math.max(1f,getResources().getConfiguration().fontScale))));
+        for(View view:new View[]{importPayload,selectPayload}){
+            MaterialButton button=(MaterialButton)view;button.setGravity(Gravity.CENTER);button.setSingleLine(true);button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,payloadActionHeight,1);
+            if(view==selectPayload)p.setMarginStart(dp(8));payloadActions.addView(button,p);
+        }
         LinearLayout runCard=card(settingsRight,16);add(runCard,heading("运行设置"),0);
         importPayload.setOnClickListener(v->{
             if(managementBlocked())return;
