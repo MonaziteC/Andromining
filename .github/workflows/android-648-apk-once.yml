@@ -12,11 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'cb5a89367d329d19c49707fa1d2630d9ba36ef2b'
+          ref: 'ba470aa22c4412be331d9775dd908f892bee66b8'
           persist-credentials: false
       - name: Verify pinned Android 648 source
         run: |
-          test "$(git rev-parse HEAD)" = 'cb5a89367d329d19c49707fa1d2630d9ba36ef2b'
+          test "$(git rev-parse HEAD)" = 'ba470aa22c4412be331d9775dd908f892bee66b8'
           grep -F "versionName '1.1'" app/build.gradle
           grep -E '^ *versionCode 648 *$' app/build.gradle
       - uses: actions/setup-java@v4
