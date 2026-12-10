@@ -2213,7 +2213,26 @@ public class MainActivity extends AppCompatActivity {
             searchBox.setHint("搜索载荷");searchBox.setBoxCornerRadii(dp(16),dp(16),dp(16),dp(16));
             search=new TextInputEditText(searchBox.getContext());search.setSingleLine(true);search.setTextSize(14);search.setTextColor(0xffe2eaf4);searchBox.addView(search);add(screen,searchBox,0);searchBox.setVisibility(View.GONE);
             searchToggle.setOnClickListener(x->{if(busy||transitioning)return;if(searchBox.getVisibility()==View.VISIBLE){hideEditorKeyboard();search.setText("");searchBox.setVisibility(View.GONE);screen.requestFocus();}else{searchBox.setVisibility(View.VISIBLE);search.requestFocus();InputMethodManager imm=getSystemService(InputMethodManager.class);if(imm!=null)imm.showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);}});
-            FrameLayout area=new FrameLayout(MainActivity.this);area.setBackground(panel(0xff18232e,16));area.setClipToOutline(true);screen.addView(area,new LinearLayout.LayoutParams(-1,0,1));
+            // Outline clipping is applied by the hardware renderer, but
+            // View.draw(Canvas(bitmap)) used by the modal morph is software.
+            // Clip the list's children explicitly in that path as well, so
+            // opaque selected rows cannot square off the 16dp inner corners.
+            FrameLayout area=new FrameLayout(MainActivity.this){
+                private final android.graphics.Path roundedClip=new android.graphics.Path();
+                @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+                    super.onSizeChanged(w,h,oldW,oldH);
+                    roundedClip.reset();
+                    float radius=Math.min(dp(16),Math.min(w,h)/2f);
+                    roundedClip.addRoundRect(0f,0f,w,h,radius,radius,android.graphics.Path.Direction.CW);
+                }
+                @Override protected void dispatchDraw(android.graphics.Canvas canvas){
+                    if(canvas.isHardwareAccelerated()){super.dispatchDraw(canvas);return;}
+                    int save=canvas.save();
+                    try{canvas.clipPath(roundedClip);super.dispatchDraw(canvas);}
+                    finally{canvas.restoreToCount(save);}
+                }
+            };
+            area.setBackground(panel(0xff18232e,16));area.setClipToOutline(true);screen.addView(area,new LinearLayout.LayoutParams(-1,0,1));
             list=new ListView(MainActivity.this);list.setDivider(new android.graphics.drawable.ColorDrawable(0xff30404e));list.setDividerHeight(dp(1));list.setSelector(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
             area.addView(list,new FrameLayout.LayoutParams(-1,-1));empty=muted("暂无已安装载荷",14);empty.setGravity(Gravity.CENTER);area.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);
             adapter=new BaseAdapter(){
