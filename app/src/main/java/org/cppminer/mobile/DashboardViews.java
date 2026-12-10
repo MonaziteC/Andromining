@@ -103,32 +103,77 @@ final class DashboardViews {
     static final class SensorGrid extends LinearLayout {
         private final Tile[] tiles=new Tile[10];
         private final TextView status,more;
-        private final LinearLayout grid;
+        private final LinearLayout grid,unreadableGrid;
         private boolean expanded=false;
         private int availableMask=-1;
+        private android.animation.ValueAnimator expansion;
+        private static final android.view.animation.Interpolator SENSOR_MOTION=new android.view.animation.PathInterpolator(.2f,0f,0f,1f);
         SensorGrid(Context c){super(c);setOrientation(VERTICAL);
             String[] names={"HVX","HMX","CPU","GPU","电池","NPU","SoC","外壳","电池净功率","内存"};
             grid=new LinearLayout(c);grid.setOrientation(VERTICAL);addView(grid,new LayoutParams(-1,-2));
             for(int i=0;i<tiles.length;i++)tiles[i]=new Tile(c,names[i]);
-            more=new TextView(c);more.setTextSize(13);more.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));more.setTextColor(0xff96e1ce);more.setGravity(android.view.Gravity.CENTER_VERTICAL);more.setMinHeight(dp(c,48));more.setOnClickListener(v->{expanded=!expanded;rebuild(availableMask);});addView(more,new LayoutParams(-1,-2));
             status=new TextView(c);status.setTextSize(12);status.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));status.setTextColor(color(this,com.google.android.material.R.attr.colorOnSurfaceVariant,0xffbbbbbb));
-            LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,4);addView(status,lp);rebuild(0);
+            LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(c,4);addView(status,lp);
+            more=new TextView(c);more.setTextSize(13);more.setTypeface(Typeface.create("sans-serif-condensed",Typeface.NORMAL));more.setTextColor(0xff96e1ce);more.setGravity(android.view.Gravity.CENTER_VERTICAL);more.setMinHeight(dp(c,48));more.setOnClickListener(v->toggleUnavailable());addView(more,new LayoutParams(-1,-2));
+            unreadableGrid=new LinearLayout(c);unreadableGrid.setOrientation(VERTICAL);unreadableGrid.setClipChildren(true);unreadableGrid.setClipToPadding(true);
+            addView(unreadableGrid,new LayoutParams(-1,0));unreadableGrid.setVisibility(View.GONE);rebuild(0);
         }
-        private void rebuild(int mask){
-            availableMask=mask;
-            for(Tile tile:tiles){android.view.ViewParent parent=tile.getParent();if(parent instanceof LinearLayout)((LinearLayout)parent).removeView(tile);}
-            grid.removeAllViews();
-            LinearLayout row=null;int count=0;
-            int[] order={0,1,5,2,3,4,6,7,8,9};
+        private void updateToggle(){
+            int missing=8-Integer.bitCount(availableMask&255);
+            more.setVisibility(missing==0?View.GONE:View.VISIBLE);
+            more.setText(expanded?"收起不可读传感器  ∧":"其他传感器 · "+missing+" 项不可读  ∨");
+        }
+        private void stopExpansion(){
+            if(expansion!=null){android.animation.ValueAnimator old=expansion;expansion=null;old.cancel();}
+        }
+        private void settleExpansion(){
+            unreadableGrid.getLayoutParams().height=expanded?LayoutParams.WRAP_CONTENT:0;
+            unreadableGrid.setAlpha(1f);
+            unreadableGrid.setVisibility(expanded?View.VISIBLE:View.GONE);
+            unreadableGrid.requestLayout();
+            unreadableGrid.setImportantForAccessibility(expanded?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        private void toggleUnavailable(){
+            if((availableMask&255)==255)return;
+            int width=getWidth()-getPaddingLeft()-getPaddingRight();
+            int from=unreadableGrid.getVisibility()==View.VISIBLE?unreadableGrid.getHeight():0;
+            float fromAlpha=unreadableGrid.getVisibility()==View.VISIBLE?unreadableGrid.getAlpha():0f;
+            stopExpansion();expanded=!expanded;updateToggle();
+            if(width<=0||!android.animation.ValueAnimator.areAnimatorsEnabled()||!isShown()){settleExpansion();return;}
+            unreadableGrid.setVisibility(View.VISIBLE);
+            unreadableGrid.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            unreadableGrid.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            int to=expanded?unreadableGrid.getMeasuredHeight():0;
+            final float toAlpha=expanded?1f:0f;
+            if(from==to){settleExpansion();return;}
+            unreadableGrid.getLayoutParams().height=from;unreadableGrid.setAlpha(fromAlpha);unreadableGrid.requestLayout();
+            android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(0f,1f);expansion=animator;
+            animator.setDuration(expanded?300:240);animator.setInterpolator(SENSOR_MOTION);
+            animator.addUpdateListener(a->{if(expansion!=animator)return;float t=(Float)a.getAnimatedValue();
+                unreadableGrid.getLayoutParams().height=Math.round(from+(to-from)*t);
+                unreadableGrid.setAlpha(fromAlpha+(toAlpha-fromAlpha)*t);unreadableGrid.requestLayout();});
+            animator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator a){if(expansion==animator){expansion=null;settleExpansion();}}});
+            animator.start();
+        }
+        private void populate(LinearLayout target,int mask,boolean unavailable){
+            LinearLayout row=null;int count=0;int[] order={0,1,5,2,3,4,6,7,8,9};
             for(int i:order){
-                if(i<8&&!expanded&&(mask&(1<<i))==0)continue;
-                if(count%2==0){row=new LinearLayout(getContext());row.setOrientation(HORIZONTAL);LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(getContext(),7);grid.addView(row,lp);}
-                LayoutParams lp=new LayoutParams(0,-2,1);if(count%2==1)lp.leftMargin=dp(getContext(),8);row.addView(tiles[i],lp);count++;
+                boolean missing=i<8&&(mask&(1<<i))==0;
+                if(missing!=unavailable)continue;
+                if(count%2==0){row=new LinearLayout(getContext());row.setOrientation(HORIZONTAL);LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(getContext(),7);target.addView(row,lp);}
+                LayoutParams lp=new LayoutParams(0,-2,1);if(count%2==1)lp.setMarginStart(dp(getContext(),8));row.addView(tiles[i],lp);count++;
             }
             if(count%2!=0&&row!=null)row.addView(new View(getContext()),new LayoutParams(0,1,1));
-            int missing=8-Integer.bitCount(mask&255);
-            more.setVisibility(missing==0?View.GONE:View.VISIBLE);more.setText((expanded?"收起不可读传感器  ∧":"其他传感器 · "+missing+" 项不可读  ∨"));
         }
+        private void rebuild(int mask){
+            stopExpansion();availableMask=mask;
+            for(Tile tile:tiles){android.view.ViewParent parent=tile.getParent();if(parent instanceof LinearLayout)((LinearLayout)parent).removeView(tile);}
+            grid.removeAllViews();unreadableGrid.removeAllViews();
+            populate(grid,mask,false);populate(unreadableGrid,mask,true);
+            if((mask&255)==255)expanded=false;
+            updateToggle();settleExpansion();
+        }
+        @Override protected void onDetachedFromWindow(){stopExpansion();settleExpansion();super.onDetachedFromWindow();}
         void update(ThermalMonitor.Sample s){
             double[] t={s.hvx.value,s.hmx.value,s.cpu.value,s.gpu.value,s.battery,s.nsp.value,s.soc.value,s.skin.value};
             int mask=0;for(int i=0;i<t.length;i++)if(Double.isFinite(t[i]))mask|=1<<i;if(mask!=availableMask)rebuild(mask);
