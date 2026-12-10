@@ -1,5 +1,0 @@
-# AMP runtime ABI 1
-
-APK owns UI, monitoring, log export, storage/import and the native service process. AMP owns native engine, manifest, coin, backend, CLI arguments, rate unit, architecture restrictions and optional DSP libraries. File manifest uses SHA-256; ELF host must be AArch64 ET_DYN, DSP libraries must match declared Hexagon architecture. Import checks safe paths, exact entries and size limits. The Java package name is retained for JNI compatibility: `org.cppminer.mobile.DspService.nativeRunDsp`. App ID `org.andromining.mobile`. Engine arguments substitute $POOL, $WALLET and $PORT; statistics are available through a local CPPminer-compatible /summary interface. Integrity checking is not a signature. The service is user-controlled; no default or automatically downloaded engine.
-
-See the actual app source (PayloadStore.java, DspService.java, MainActivity.java) for authoritative ABI handling. A loader can accept architecture identifiers that have no public release. Import only authorized native code.

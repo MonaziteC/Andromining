@@ -1,9 +1,0 @@
-.gradle/
-**/build/
-local.properties
-*.apk
-*.amp
-*.o
-*.jks
-*.keystore
-*.log
