@@ -71,6 +71,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean fabSwitching=false,copyMenuClosing=false;
     private final ArrayList<View> copyMenuItems=new ArrayList<>();
     private PayloadManager payloadManager;
+    private boolean anchoredConfirmOpen=false;
+    private MaterialButton exportAccountButton;
+    private android.animation.ValueAnimator exportFeedback;
+    private Runnable resetExportFeedback;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
     private androidx.activity.OnBackPressedCallback copyBack;
@@ -615,56 +619,61 @@ public class MainActivity extends AppCompatActivity {
     // Material retains shape, ripple, elevation and touch target. The glyph
     // is independent of the internal ImageView MATRIX and image-scale animator.
     private final class ContextActionFab extends FloatingActionButton {
-        private android.graphics.drawable.Drawable glyph,oldGlyph;
+        private android.graphics.drawable.Drawable glyph,pickaxe;
         private android.animation.ValueAnimator glyphMotion;
-        private int glyphId=0;
-        private float mix=1f;
+        private int glyphId;
+        private float stopProgress=0f;
+        private final android.graphics.Paint crossPaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.animation.ArgbEvaluator colorEvaluator=new android.animation.ArgbEvaluator();
         ContextActionFab(){super(MainActivity.this);}
         private android.graphics.drawable.Drawable loadGlyph(int res,int color){
             android.graphics.drawable.Drawable image=androidx.appcompat.content.res.AppCompatResources.getDrawable(MainActivity.this,res);
             if(image!=null){image=image.mutate();image.setTint(color);image.setAlpha(255);}
             return image;
         }
+        private boolean isMiningGlyph(int res){return res==R.drawable.ic_pickaxe_mining||res==R.drawable.ic_stop_mining;}
         void showGlyph(int res,boolean animate){
-            boolean stop=res==R.drawable.ic_stop_mining;
-            int ink=stop?0xff690005:0xff00382e,bg=stop?0xffffb4ab:0xff96e1ce;
-            if(glyphId==res&&glyph!=null)return;
+            if(glyphId==res)return;
+            int previousId=glyphId;glyphId=res;
             if(glyphMotion!=null){android.animation.ValueAnimator previous=glyphMotion;glyphMotion=null;previous.cancel();}
-            android.graphics.drawable.Drawable next=loadGlyph(res,ink);
-            boolean miningChange=(glyphId==R.drawable.ic_stop_mining||glyphId==R.drawable.ic_pickaxe_mining)
-                &&(res==R.drawable.ic_stop_mining||res==R.drawable.ic_pickaxe_mining);
-            oldGlyph=glyph;glyph=next;glyphId=res;mix=1f;
-            if(animate&&miningChange&&oldGlyph!=null&&glyph!=null&&isShown()&&motionEnabled()){
-                mix=0f;
-                final int from=getBackgroundTintList()==null?bg:getBackgroundTintList().getDefaultColor();
-                android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(0f,1f);
-                glyphMotion=animator;animator.setDuration(220);animator.setInterpolator(MOTION_STANDARD);
-                android.animation.ArgbEvaluator evaluator=new android.animation.ArgbEvaluator();
-                animator.addUpdateListener(x->{
-                    if(glyphMotion!=animator)return;
-                    mix=(Float)x.getAnimatedValue();
-                    setBackgroundTintList(ColorStateList.valueOf((Integer)evaluator.evaluate(mix,from,bg)));
-                    invalidate();
-                });
+            boolean mining=isMiningGlyph(res),stop=res==R.drawable.ic_stop_mining;
+            if(!mining){
+                glyph=loadGlyph(res,0xff00382e);setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));invalidate();return;
+            }
+            if(pickaxe==null)pickaxe=loadGlyph(R.drawable.ic_pickaxe_mining,0xff00382e);
+            final float end=stop?1f:0f;
+            if(animate&&isMiningGlyph(previousId)&&isShown()&&motionEnabled()){
+                android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(stopProgress,end);
+                glyphMotion=animator;animator.setDuration(320);animator.setInterpolator(MOTION_STANDARD);
+                animator.addUpdateListener(x->{if(glyphMotion==animator){stopProgress=(Float)x.getAnimatedValue();applyMiningColors();}});
                 animator.addListener(new android.animation.AnimatorListenerAdapter(){
-                    @Override public void onAnimationEnd(android.animation.Animator x){
-                        if(glyphMotion==animator){glyphMotion=null;mix=1f;oldGlyph=null;setBackgroundTintList(ColorStateList.valueOf(bg));invalidate();}
-                    }
-                });
-                animator.start();
-            }else{oldGlyph=null;setBackgroundTintList(ColorStateList.valueOf(bg));invalidate();}
+                    @Override public void onAnimationEnd(android.animation.Animator x){if(glyphMotion==animator){glyphMotion=null;stopProgress=end;applyMiningColors();}}
+                });animator.start();
+            }else{stopProgress=end;applyMiningColors();}
         }
-        private void paintGlyph(android.graphics.Canvas canvas,android.graphics.drawable.Drawable drawable,float opacity,float scale){
-            if(drawable==null||opacity<=0)return;
-            int side=Math.max(1,Math.round(dp(24)*scale));
-            int left=(getWidth()-side)/2,top=(getHeight()-side)/2;
-            drawable.setBounds(left,top,left+side,top+side);
-            drawable.setAlpha(Math.round(255*opacity));drawable.draw(canvas);drawable.setAlpha(255);
+        private void applyMiningColors(){
+            setBackgroundTintList(ColorStateList.valueOf((Integer)colorEvaluator.evaluate(stopProgress,0xff96e1ce,0xffffb4ab)));invalidate();
         }
         @Override protected void onDraw(android.graphics.Canvas canvas){
             super.onDraw(canvas);
-            paintGlyph(canvas,oldGlyph,1f-mix,1f-.12f*mix);
-            paintGlyph(canvas,glyph,mix,.88f+.12f*mix);
+            float unit=dp(24)/24f;int save=canvas.save();
+            canvas.translate((getWidth()-dp(24))/2f,(getHeight()-dp(24))/2f);canvas.scale(unit,unit);
+            if(isMiningGlyph(glyphId)&&pickaxe!=null){
+                float p=stopProgress,scale=1f-.22f*p;
+                int ink=(Integer)colorEvaluator.evaluate(p,0xff00382e,0xff690005);
+                pickaxe.setTint(ink);pickaxe.setBounds(0,0,24,24);
+                int shape=canvas.save();canvas.translate(.44f*p,.44f*p);canvas.scale(scale,scale);pickaxe.draw(canvas);canvas.restoreToCount(shape);
+                // Grow each diagonal from the center of the X. On reversal
+                // the same path contracts while the pickaxe returns to center.
+                float length=Math.max(0f,Math.min(1f,(p-.12f)/.88f));
+                if(length>0f){
+                    crossPaint.setColor(ink);crossPaint.setStrokeWidth(2.5f);crossPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                    float center=18.65f,half=2.85f*length;
+                    canvas.drawLine(center-half,center-half,center+half,center+half,crossPaint);
+                    canvas.drawLine(center+half,center-half,center-half,center+half,crossPaint);
+                }
+            }else if(glyph!=null){glyph.setBounds(0,0,24,24);glyph.draw(canvas);}
+            canvas.restoreToCount(save);
         }
     }
     private FloatingActionButton newActionFab(int icon,String description){
@@ -835,7 +844,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
     private void onPrimaryFabClick(){
-        if(fabSwitching||payloadManager!=null)return;
+        if(fabSwitching||payloadManager!=null||anchoredConfirmOpen)return;
         if(pageId==3){if(copyOverlay!=null)animateCloseCopyMenu(null);else openCopyMenu();return;}
         if(running){halt("手动停止");return;}
         begin();
@@ -1036,24 +1045,20 @@ public class MainActivity extends AppCompatActivity {
             public void afterTextChanged(android.text.Editable e){}
         };pool.addTextChangedListener(autoSave);wallet.addTextChangedListener(autoSave);
         LinearLayout accountActions=horizontal();add(form,accountActions,12);
-        importAccountButton=action("导入配置",true);importAccountButton.setIconResource(R.drawable.ic_clipboard_import);importAccountButton.setIconTint(ColorStateList.valueOf(0xffc8d5e1));importAccountButton.setOnClickListener(x->importAccountClipboard());
+        importAccountButton=action("导入配置",true);configActionIcon(importAccountButton,R.drawable.ic_clipboard_import);importAccountButton.setOnClickListener(x->importAccountClipboard());
         accountActions.addView(importAccountButton,new LinearLayout.LayoutParams(0,dp(48),1));
-        MaterialButton exportAccount=action("导出配置",true);exportAccount.setIconResource(R.drawable.ic_copy_menu);exportAccount.setIconTint(ColorStateList.valueOf(0xffc8d5e1));exportAccount.setOnClickListener(x->exportAccountClipboard());
+        MaterialButton exportAccount=action("导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
         LinearLayout.LayoutParams accountExportP=new LinearLayout.LayoutParams(0,dp(48),1);accountExportP.setMarginStart(dp(8));accountActions.addView(exportAccount,accountExportP);
         LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
         LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
         TextView selectedLabel=muted("当前载荷",12);selectedLabel.setTextColor(0xffa9e9d8);add(payloadInfo,selectedLabel,0);payloadLabel=text("未选择载荷",15);add(payloadInfo,payloadLabel,6);
         LinearLayout payloadActions=new LinearLayout(this);payloadActions.setOrientation(LinearLayout.HORIZONTAL);add(payloadCard,payloadActions,8);
-        importPayload=action("导入 AMP",true);payloadActions.addView(importPayload,new LinearLayout.LayoutParams(0,-2,1));
-        selectPayload=action("管理载荷",true);selectPayload.setTextColor(0xffdce6f1);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
+        importPayload=action("导入 AMP",true);configActionIcon((MaterialButton)importPayload,R.drawable.ic_amp_import);payloadActions.addView(importPayload,new LinearLayout.LayoutParams(0,-2,1));
+        selectPayload=action("管理载荷",true);configActionIcon((MaterialButton)selectPayload,R.drawable.ic_payload_manage);selectPayload.setTextColor(0xffdce6f1);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
         LinearLayout runCard=card(settingsRight,16);add(runCard,heading("运行设置"),0);
         importPayload.setOnClickListener(v->{
             if(managementBlocked())return;
-            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("仅导入可信载荷")
-              .setMessage("载荷包含原生可执行代码，当前开发版只校验文件 SHA-256，不验证发布者签名。请仅使用你信任的 GitHub 构建。")
-              .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,w)->{
-                openAmpPicker();
-              }).show();
+            showAnchoredConfirm(importPayload,"仅导入可信载荷","载荷包含原生可执行代码，当前开发版只校验文件 SHA-256，不验证发布者签名。请仅使用你信任的 GitHub 构建。",null,null,"选择文件",()->{if(!managementBlocked())openAmpPicker();});
         });
         selectPayload.setOnClickListener(v->choosePayload());
         extremeSwitch=new com.google.android.material.materialswitch.MaterialSwitch(this);
@@ -1201,7 +1206,7 @@ public class MainActivity extends AppCompatActivity {
         config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
             int id=item.getItemId();if(id==pageId)return true;
-            if(payloadManager!=null)return false;
+            if(payloadManager!=null||anchoredConfirmOpen)return false;
             closeCopyMenu();
             android.transition.TransitionManager.endTransitions(frame);
             if(motionEnabled()){
@@ -1631,6 +1636,37 @@ public class MainActivity extends AppCompatActivity {
     private void saveAccount(){
         getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();
     }
+    private void configActionIcon(MaterialButton b,int icon){
+        b.setIconResource(icon);b.setIconSize(dp(20));b.setIconPadding(dp(8));
+        b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);b.setIconTint(ColorStateList.valueOf(0xffc8d5e1));
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setPaddingRelative(dp(8),0,dp(8),0);
+    }
+    private void showExportFeedback(){
+        MaterialButton b=exportAccountButton;if(b==null)return;
+        if(resetExportFeedback!=null)ui.removeCallbacks(resetExportFeedback);
+        if(exportFeedback!=null){android.animation.ValueAnimator previous=exportFeedback;exportFeedback=null;previous.cancel();}
+        b.setText("已导出");b.setIconResource(R.drawable.ic_action_check);b.setContentDescription("配置已导出至剪贴板");
+        b.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));b.setStrokeColor(ColorStateList.valueOf(0xff96e1ce));
+        b.setTextColor(0xff00382e);b.setIconTint(ColorStateList.valueOf(0xff00382e));
+        if(motionEnabled()){
+            b.animate().cancel();b.setScaleX(.96f);b.setScaleY(.96f);b.animate().scaleX(1).scaleY(1).setDuration(180).setInterpolator(MOTION_ENTER).start();
+        }
+        resetExportFeedback=()->{
+            if(isDestroyed())return;
+            Runnable settle=()->{b.setText("导出配置");b.setIconResource(R.drawable.ic_clipboard_export);b.setContentDescription(null);b.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));b.setStrokeColor(ColorStateList.valueOf(0xff405163));b.setTextColor(0xffc8d5e1);b.setIconTint(ColorStateList.valueOf(0xffc8d5e1));};
+            if(!motionEnabled()){settle.run();return;}
+            android.animation.ValueAnimator fade=android.animation.ValueAnimator.ofFloat(0f,1f);exportFeedback=fade;
+            android.animation.ArgbEvaluator colors=new android.animation.ArgbEvaluator();fade.setDuration(420);fade.setInterpolator(MOTION_STANDARD);
+            fade.addUpdateListener(x->{
+                if(exportFeedback!=fade)return;float p=(Float)x.getAnimatedValue();
+                b.setBackgroundTintList(ColorStateList.valueOf((Integer)colors.evaluate(p,0xff96e1ce,0x0096e1ce)));
+                b.setStrokeColor(ColorStateList.valueOf((Integer)colors.evaluate(p,0xff96e1ce,0xff405163)));
+                int ink=(Integer)colors.evaluate(p,0xff00382e,0xffc8d5e1);
+                b.setTextColor(ink);b.setIconTint(ColorStateList.valueOf(ink));
+            });
+            fade.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator x){if(exportFeedback==fade){exportFeedback=null;settle.run();}}});fade.start();
+        };ui.postDelayed(resetExportFeedback,1200);
+    }
     private void exportAccountClipboard(){
         try{
             JSONObject config=new JSONObject().put("format",ACCOUNT_FORMAT).put("pool",pool.getText().toString()).put("wallet",wallet.getText().toString());
@@ -1640,7 +1676,7 @@ public class MainActivity extends AppCompatActivity {
             android.os.PersistableBundle extras=new android.os.PersistableBundle();
             extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);
             clipboard.setPrimaryClip(clip);
-            if(Build.VERSION.SDK_INT<33)Toast.makeText(this,"矿池与账户已复制",Toast.LENGTH_SHORT).show();
+            showExportFeedback();
         }catch(Exception ex){Toast.makeText(this,"复制配置失败",Toast.LENGTH_SHORT).show();}
     }
     private void importAccountClipboard(){
@@ -1654,15 +1690,13 @@ public class MainActivity extends AppCompatActivity {
             if(!ACCOUNT_FORMAT.equals(config.optString("format"))||!(config.opt("pool") instanceof String)||!(config.opt("wallet") instanceof String))throw new IllegalArgumentException("invalid format");
             final String endpoint=config.getString("pool"),address=config.getString("wallet");
             if(endpoint.length()>4096||address.length()>4096||containsControl(endpoint)||containsControl(address))throw new IllegalArgumentException("invalid values");
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("导入矿池与账户？")
-                .setMessage("矿池："+(endpoint.isEmpty()?"（空）":endpoint)+"\n\n钱包："+(address.isEmpty()?"（空）":address)+"\n\n确认后覆盖当前配置。")
-                .setNegativeButton("取消",null).setPositiveButton("导入",(x,y)->{
+            showAnchoredConfirm(importAccountButton,"导入矿池与账户？","确认后覆盖当前配置。",endpoint,address,"导入",()->{
                     if(!accountEditable())return;
                     applyingAccount=true;
                     try{pool.setText(endpoint);wallet.setText(address);}finally{applyingAccount=false;}
                     saveAccount();lastOverviewUi=0;refreshOverview();
                     Toast.makeText(this,"配置已导入",Toast.LENGTH_SHORT).show();
-                }).show();
+                });
         }catch(Exception ex){Toast.makeText(this,"剪贴板中没有有效的 Andromining 配置",Toast.LENGTH_LONG).show();}
     }
     private static boolean containsControl(String value){
@@ -1670,17 +1704,139 @@ public class MainActivity extends AppCompatActivity {
         return false;
     }
     private void choosePayload(){
-        if(payloadManager!=null||managementBlocked())return;
+        if(payloadManager!=null||anchoredConfirmOpen||managementBlocked())return;
         hideEditorKeyboard();insetRoot.requestFocus();
         payloadManager=new PayloadManager();payloadManager.show();
+    }
+    private static float motionClamp(float x){return Math.max(0f,Math.min(1f,x));}
+    private static float motionSmooth(float x){x=motionClamp(x);return x*x*(3f-2f*x);}
+    private static float motionLerp(float a,float b,float t){return a+(b-a)*t;}
+    private android.graphics.RectF modalBounds(FrameLayout overlay,View v){
+        int[] o=new int[2],p=new int[2];overlay.getLocationInWindow(o);v.getLocationInWindow(p);
+        return new android.graphics.RectF(p[0]-o[0],p[1]-o[1],p[0]-o[0]+v.getWidth(),p[1]-o[1]+v.getHeight());
+    }
+    private void hideModalAccessibility(java.util.IdentityHashMap<View,Integer> values){
+        for(int i=0;i<insetRoot.getChildCount();i++){View v=insetRoot.getChildAt(i);values.put(v,v.getImportantForAccessibility());v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);}
+    }
+    private void restoreModalAccessibility(java.util.IdentityHashMap<View,Integer> values){
+        for(java.util.Map.Entry<View,Integer> e:values.entrySet())e.getKey().setImportantForAccessibility(e.getValue());
+    }
+    private void animateAnchoredModal(FrameLayout overlay,LinearLayout screen,View anchor,boolean enter,Runnable done){
+        Runnable finish=()->{
+            screen.setClipBounds(null);screen.setAlpha(enter?1f:0f);anchor.setAlpha(enter?0f:1f);
+            overlay.setBackgroundColor(enter?0x88000000:android.graphics.Color.TRANSPARENT);done.run();
+        };
+        if(!motionEnabled()||screen.getWidth()==0||screen.getHeight()==0||!anchor.isShown()){finish.run();return;}
+        android.graphics.RectF source=modalBounds(overlay,anchor),dest=modalBounds(overlay,screen);
+        android.graphics.Rect visible=new android.graphics.Rect();
+        if(!anchor.getGlobalVisibleRect(visible)||visible.height()<dp(24))source.set(dest.centerX()-dp(80),dest.centerY()-dp(24),dest.centerX()+dp(80),dest.centerY()+dp(24));
+        final android.graphics.RectF from=source,to=dest;
+        // Render the actual anchor (including its icon) without depending on
+        // View alpha, then crossfade its contents into the dialog surface.
+        final android.graphics.Bitmap anchorBitmap=android.graphics.Bitmap.createBitmap(Math.max(1,anchor.getWidth()),Math.max(1,anchor.getHeight()),android.graphics.Bitmap.Config.ARGB_8888);
+        anchor.draw(new android.graphics.Canvas(anchorBitmap));
+        final android.graphics.RectF shape=new android.graphics.RectF();
+        final float[] progress={enter?0f:1f};
+        final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG|android.graphics.Paint.FILTER_BITMAP_FLAG);
+        final android.animation.ArgbEvaluator colors=new android.animation.ArgbEvaluator();
+        View morph=new View(this){
+            @Override protected void onDraw(android.graphics.Canvas c){
+                float p=progress[0],radius=motionLerp(dp(14),dp(28),p);
+                paint.setColor((Integer)colors.evaluate(p,0xff1a2330,0xff202b36));paint.setAlpha(255);c.drawRoundRect(shape,radius,radius,paint);
+                float fade=1f-motionSmooth(p/.32f);
+                if(fade>0){
+                    int save=c.save();android.graphics.Path clip=new android.graphics.Path();clip.addRoundRect(shape,radius,radius,android.graphics.Path.Direction.CW);c.clipPath(clip);
+                    paint.setAlpha(Math.round(255*fade));
+                    float x=shape.centerX()-anchorBitmap.getWidth()/2f,y=shape.centerY()-anchorBitmap.getHeight()/2f;
+                    c.drawBitmap(anchorBitmap,x,y,paint);c.restoreToCount(save);paint.setAlpha(255);
+                }
+            }
+        };morph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        overlay.addView(morph,0,new FrameLayout.LayoutParams(-1,-1));anchor.setAlpha(0);
+        android.graphics.drawable.ColorDrawable scrim=new android.graphics.drawable.ColorDrawable(0x88000000);overlay.setBackground(scrim);
+        android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(enter?0f:1f,enter?1f:0f);
+        animator.setDuration(enter?450:350);
+        android.graphics.Path curve=new android.graphics.Path();curve.moveTo(0f,0f);
+        curve.cubicTo(.05f,0f,.133333f,.06f,.166666f,.4f);curve.cubicTo(.208333f,.82f,.25f,1f,1f,1f);
+        animator.setInterpolator(new android.view.animation.PathInterpolator(curve));
+        android.animation.ValueAnimator.AnimatorUpdateListener update=x->{
+            float p=(Float)x.getAnimatedValue();progress[0]=p;
+            shape.set(motionLerp(from.left,to.left,p),motionLerp(from.top,to.top,p),motionLerp(from.right,to.right,p),motionLerp(from.bottom,to.bottom,p));
+            scrim.setAlpha(Math.round(255*motionSmooth(p)));morph.invalidate();
+            screen.setAlpha(motionSmooth((p-.36f)/.50f));
+            int l=Math.max(0,Math.min(screen.getWidth(),Math.round(shape.left-to.left))),t=Math.max(0,Math.min(screen.getHeight(),Math.round(shape.top-to.top)));
+            int r=Math.max(l,Math.min(screen.getWidth(),Math.round(shape.right-to.left))),b=Math.max(t,Math.min(screen.getHeight(),Math.round(shape.bottom-to.top)));
+            screen.setClipBounds(new android.graphics.Rect(l,t,r,b));
+        };
+        animator.addUpdateListener(update);
+        animator.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator x){
+                overlay.removeView(morph);finish.run();
+            }
+        });
+        animator.setCurrentFraction(0f);animator.start();
+    }
+    private void showAnchoredConfirm(View anchor,String headingText,String message,String endpoint,String address,String positive,Runnable action){
+        if(anchoredConfirmOpen||payloadManager!=null||isDestroyed())return;
+        anchoredConfirmOpen=true;hideEditorKeyboard();insetRoot.requestFocus();
+        final java.util.IdentityHashMap<View,Integer> accessibility=new java.util.IdentityHashMap<>();
+        final FrameLayout overlay=new FrameLayout(this){
+            @Override protected void onMeasure(int w,int h){
+                int width=View.MeasureSpec.getSize(w),height=View.MeasureSpec.getSize(h);
+                if(getChildCount()>0){
+                    // The dialog remains the last child even during the morph.
+                    View dialog=getChildAt(getChildCount()-1);
+                    FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)dialog.getLayoutParams();
+                    p.width=Math.max(1,Math.min(dp(440),width-dp(36)));p.topMargin=systemTop;p.bottomMargin=bottomSystemClearance();
+                }
+                super.onMeasure(w,h);
+            }
+        };
+        overlay.setElevation(dp(32));overlay.setClickable(true);
+        LinearLayout dialog=vertical(24);dialog.setBackground(panel(0xff202b36,28));dialog.setClipToOutline(true);dialog.setClickable(true);dialog.setFocusableInTouchMode(true);dialog.setAlpha(0);
+        overlay.addView(dialog,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+        TextView title=text(headingText,22);title.setTextColor(0xffe2eaf4);title.setTypeface(Typeface.create(UI_FONT,500,false));add(dialog,title,0);
+        ScrollView bodyScroll=new ScrollView(this){
+            @Override protected void onMeasure(int w,int h){
+                int cap=Math.max(dp(80),Math.min(dp(320),insetRoot.getHeight()-systemTop-bottomSystemClearance()-dp(170)));
+                int size=View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED?cap:Math.min(cap,View.MeasureSpec.getSize(h));
+                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(size,View.MeasureSpec.AT_MOST));
+            }
+        };
+        LinearLayout body=vertical(0);bodyScroll.addView(body,new ScrollView.LayoutParams(-1,-2));add(dialog,bodyScroll,16);
+        if(endpoint!=null&&address!=null){
+            LinearLayout values=vertical(12);values.setBackground(panel(0xff18232e,14));add(body,values,0);
+            add(values,muted("矿池",12),0);TextView endpointView=text(endpoint.isEmpty()?"（空）":endpoint,14);endpointView.setTextColor(0xffe2eaf4);add(values,endpointView,4);
+            add(values,muted("钱包 / 收款地址",12),12);TextView addressView=text(address.isEmpty()?"（空）":address,14);addressView.setTextColor(0xffe2eaf4);add(values,addressView,4);
+        }
+        TextView detail=text(message,15);detail.setTextColor(0xffb7c6d4);detail.setLineSpacing(dp(3),1f);add(body,detail,endpoint==null?0:12);
+        LinearLayout buttons=horizontal();add(dialog,buttons,20);
+        MaterialButton cancel=action("取消",true),confirm=action(positive,false);cancel.setCornerRadius(dp(24));confirm.setCornerRadius(dp(24));confirm.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));confirm.setTextColor(0xff00382e);
+        buttons.addView(cancel,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams confirmP=new LinearLayout.LayoutParams(0,dp(48),1);confirmP.setMarginStart(dp(8));buttons.addView(confirm,confirmP);
+        final boolean[] busy={true};final androidx.activity.OnBackPressedCallback[] back={null};
+        java.util.function.Consumer<Runnable> dismiss=after->{
+            if(busy[0])return;busy[0]=true;cancel.setEnabled(false);confirm.setEnabled(false);
+            animateAnchoredModal(overlay,dialog,anchor,false,()->{
+                insetRoot.removeView(overlay);restoreModalAccessibility(accessibility);if(back[0]!=null)back[0].remove();anchoredConfirmOpen=false;insetRoot.requestFocus();
+                if(after!=null&&!isDestroyed())after.run();
+            });
+        };
+        cancel.setOnClickListener(x->dismiss.accept(null));confirm.setOnClickListener(x->dismiss.accept(action));overlay.setOnClickListener(x->dismiss.accept(null));
+        back[0]=new androidx.activity.OnBackPressedCallback(true){@Override public void handleOnBackPressed(){dismiss.accept(null);}};getOnBackPressedDispatcher().addCallback(this,back[0]);
+        hideModalAccessibility(accessibility);insetRoot.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        overlay.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+                if(overlay.getViewTreeObserver().isAlive())overlay.getViewTreeObserver().removeOnPreDrawListener(this);
+                overlay.post(()->{if(!isDestroyed())animateAnchoredModal(overlay,dialog,anchor,true,()->{busy[0]=false;dialog.requestFocus();});});
+                return true;
+            }
+        });
     }
     private final class PayloadManager {
         private final ArrayList<PayloadRow> all=new ArrayList<>(),visible=new ArrayList<>();
         private final java.util.HashSet<String> checked=new java.util.HashSet<>();
         private final java.util.IdentityHashMap<View,Integer> accessibility=new java.util.IdentityHashMap<>();
         private FrameLayout overlay;
-        private MorphSurface morphSurface;
-        private android.animation.ValueAnimator containerMotion;
         private LinearLayout screen,normalFooter,multiFooter;
         private ListView list;
         private TextInputEditText search;
@@ -1690,7 +1846,8 @@ public class MainActivity extends AppCompatActivity {
         private ImageButton close,searchToggle;
         private BaseAdapter adapter;
         private androidx.activity.OnBackPressedCallback back;
-        private boolean busy=false,transitioning=false,closing=false;
+        private boolean busy=false,transitioning=false,closing=false,footerInitialized=false,footerMulti=false;
+        private int footerEpoch=0;
         private class PayloadRow {
             final File dir;final PayloadStore.Payload payload;final String title,sub,query;
             PayloadRow(File f){
@@ -1731,7 +1888,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             };
             overlay.setElevation(dp(32));overlay.setClickable(true);overlay.setOnClickListener(x->backAction());
-            morphSurface=new MorphSurface();morphSurface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);morphSurface.setVisibility(View.GONE);overlay.addView(morphSurface,new FrameLayout.LayoutParams(-1,-1));
             screen=vertical(12);screen.setBackground(panel(0xff202b36,28));screen.setClipToOutline(true);screen.setClickable(true);screen.setFocusableInTouchMode(true);
             screen.setAlpha(0);overlay.addView(screen,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
             LinearLayout top=horizontal();top.setPadding(dp(8),dp(4),0,dp(4));add(screen,top,0);
@@ -1753,7 +1909,7 @@ public class MainActivity extends AppCompatActivity {
                     PayloadRow row=visible.get(i);String key=row.dir.getName();
                     boolean active=chosen!=null&&chosen.dir.getName().equals(key),selected=checked.contains(key);
                     LinearLayout inner=horizontal();inner.setMinimumHeight(dp(64));inner.setPadding(dp(14),dp(6),dp(4),dp(6));
-                    inner.setBackgroundColor((checked.isEmpty()?active:selected)?0xff284b46:0xff18232e);
+                    inner.setTag(key);inner.setBackgroundColor((checked.isEmpty()?active:selected)?0xff284b46:0xff18232e);
                     LinearLayout label=vertical(0);inner.addView(label,new LinearLayout.LayoutParams(0,-2,1));
                     TextView name=text(row.title,16);name.setTypeface(Typeface.create(UI_FONT,500,false));name.setTextColor((checked.isEmpty()?active:selected)?0xffb4f0df:0xffe2eaf4);add(label,name,0);
                     TextView sub=muted(row.sub+(duplicate(row)?" · "+build(row):""),12);sub.setMaxLines(2);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);add(label,sub,3);
@@ -1769,18 +1925,19 @@ public class MainActivity extends AppCompatActivity {
                     check.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff96e1ce,0xff8497a8}));
                     check.setChecked(selected);check.setContentDescription("勾选删除 "+row.title+(duplicate(row)?" "+build(row):""));check.setEnabled(!busy);
                     inner.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
-                    check.setOnClickListener(x->{if(!busy&&!transitioning)toggle(key);else check.setChecked(selected);});
+                    check.setOnClickListener(x->{if(!busy&&!transitioning)toggle(key);else check.setChecked(checked.contains(key));});
                     return inner;
                 }
             };list.setAdapter(adapter);
             View line=new View(MainActivity.this);line.setBackgroundColor(0xff354653);LinearLayout.LayoutParams lineP=new LinearLayout.LayoutParams(-1,dp(1));lineP.topMargin=dp(10);screen.addView(line,lineP);
-            normalFooter=vertical(8);add(screen,normalFooter,0);add(normalFooter,muted("已选择的载荷",12),0);
+            FrameLayout footerSlot=new FrameLayout(MainActivity.this);footerSlot.setMeasureAllChildren(true);add(screen,footerSlot,0);
+            normalFooter=vertical(8);footerSlot.addView(normalFooter,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL));add(normalFooter,muted("已选择的载荷",12),0);
             current=text("未选择载荷",16);current.setTextColor(0xffb4f0df);add(normalFooter,current,4);
-            multiFooter=horizontal();multiFooter.setPadding(dp(4),dp(8),dp(4),0);add(screen,multiFooter,0);
+            multiFooter=horizontal();multiFooter.setPadding(dp(4),dp(8),dp(4),dp(8));footerSlot.addView(multiFooter,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL));
             selectAll=action("全选",true);selectAll.setCornerRadius(dp(24));multiFooter.addView(selectAll,new LinearLayout.LayoutParams(0,dp(48),1));
             deleteSelected=action("删除",false);deleteSelected.setCornerRadius(dp(24));deleteSelected.setBackgroundTintList(ColorStateList.valueOf(0xffffb4ab));deleteSelected.setTextColor(0xff690005);
             LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,dp(48),1);bp.setMarginStart(dp(8));multiFooter.addView(deleteSelected,bp);
-            selectAll.setOnClickListener(x->{if(busy||transitioning)return;if(checked.size()==all.size())checked.clear();else for(PayloadRow r:all)checked.add(r.dir.getName());adapter.notifyDataSetChanged();updateActions();});
+            selectAll.setOnClickListener(x->{if(busy||transitioning)return;if(checked.size()==all.size())checked.clear();else for(PayloadRow r:all)checked.add(r.dir.getName());refreshSelection();});
             deleteSelected.setOnClickListener(x->confirm());
             search.addTextChangedListener(new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence t,int st,int count,int after){}
@@ -1804,88 +1961,37 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }
-        private float lerp(float a,float b,float f){return a+(b-a)*f;}
-        private float clamp(float f){return Math.max(0f,Math.min(1f,f));}
-        private float smooth(float f){f=clamp(f);return f*f*(3f-2f*f);}
-        private android.graphics.RectF relativeBounds(View view){
-            int[] origin=new int[2],position=new int[2];overlay.getLocationInWindow(origin);view.getLocationInWindow(position);
-            return new android.graphics.RectF(position[0]-origin[0],position[1]-origin[1],position[0]-origin[0]+view.getWidth(),position[1]-origin[1]+view.getHeight());
-        }
-        private final class MorphSurface extends View{
-            final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            final android.graphics.RectF bounds=new android.graphics.RectF();
-            float radius,progress;
-            MorphSurface(){super(MainActivity.this);setWillNotDraw(false);}
-            @Override protected void onDraw(android.graphics.Canvas c){
-                float p=progress;
-                paint.setStyle(android.graphics.Paint.Style.FILL);paint.setColor((Integer)new android.animation.ArgbEvaluator().evaluate(p,0xff1a2330,0xff202b36));
-                c.drawRoundRect(bounds,radius,radius,paint);
-                float buttonOpacity=1f-smooth(p/.30f);
-                if(buttonOpacity>0){
-                    paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(dp(1));paint.setColor(0xff405163);paint.setAlpha(Math.round(255*buttonOpacity));
-                    c.drawRoundRect(bounds,radius,radius,paint);
-                    paint.setStyle(android.graphics.Paint.Style.FILL);paint.setColor(0xffdce6f1);paint.setAlpha(Math.round(255*buttonOpacity));
-                    paint.setTypeface(selectPayload.getTypeface());paint.setTextSize(selectPayload.getTextSize());paint.setTextAlign(android.graphics.Paint.Align.CENTER);
-                    c.drawText("管理载荷",bounds.centerX(),bounds.centerY()-(paint.ascent()+paint.descent())/2f,paint);
-                }
-                paint.setAlpha(255);
-            }
-        }
         private void transform(boolean enter){
-            if(!motionEnabled()||screen.getWidth()==0||screen.getHeight()==0||!selectPayload.isShown()){finishTransform(enter);return;}
-            android.graphics.RectF source=relativeBounds(selectPayload),dest=relativeBounds(screen);
-            android.graphics.Rect visible=new android.graphics.Rect();
-            if(!selectPayload.getGlobalVisibleRect(visible)||visible.height()<dp(24)){
-                // Keyboard/scroll changes may hide the anchor. Return toward a
-                // compact centered surface rather than animate off-screen.
-                source.set(dest.centerX()-dp(80),dest.centerY()-dp(24),dest.centerX()+dp(80),dest.centerY()+dp(24));
-            }
-            final android.graphics.RectF from=source,to=dest;
-            final android.graphics.drawable.ColorDrawable scrim=new android.graphics.drawable.ColorDrawable(0x88000000);
-            overlay.setBackground(scrim);selectPayload.setAlpha(0);morphSurface.setVisibility(View.VISIBLE);
-            android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(enter?0f:1f,enter?1f:0f);
-            containerMotion=animator;animator.setDuration(enter?450:350);
-            // Material emphasized easing: accelerate from rest, then settle
-            // into the destination; use the full curve for both directions.
-            android.graphics.Path curve=new android.graphics.Path();curve.moveTo(0f,0f);
-            curve.cubicTo(.05f,0f,.133333f,.06f,.166666f,.4f);
-            curve.cubicTo(.208333f,.82f,.25f,1f,1f,1f);
-            animator.setInterpolator(new android.view.animation.PathInterpolator(curve));
-            android.animation.ValueAnimator.AnimatorUpdateListener frame=x->{
-                float p=(Float)x.getAnimatedValue();
-                morphSurface.progress=p;morphSurface.radius=lerp(dp(14),dp(28),p);
-                morphSurface.bounds.set(lerp(from.left,to.left,p),lerp(from.top,to.top,p),lerp(from.right,to.right,p),lerp(from.bottom,to.bottom,p));
-                scrim.setAlpha(Math.round(255*smooth(p)));morphSurface.invalidate();
-                screen.setAlpha(smooth((p-.36f)/.50f));
-                android.graphics.RectF b=morphSurface.bounds;
-                screen.setClipBounds(new android.graphics.Rect(
-                    Math.max(0,Math.round(b.left-to.left)),Math.max(0,Math.round(b.top-to.top)),
-                    Math.min(screen.getWidth(),Math.max(0,Math.round(b.right-to.left))),Math.min(screen.getHeight(),Math.max(0,Math.round(b.bottom-to.top)))));
-            };
-            animator.addUpdateListener(frame);
-            animator.addListener(new android.animation.AnimatorListenerAdapter(){
-                @Override public void onAnimationEnd(android.animation.Animator x){
-                    if(containerMotion==animator){containerMotion=null;finishTransform(enter);}
-                }
-            });
-            // Draw the initial geometry before the first vsync.
-            animator.setCurrentFraction(0f);animator.start();
+            animateAnchoredModal(overlay,screen,selectPayload,enter,()->finishTransform(enter));
         }
         private void finishTransform(boolean enter){
             if(payloadManager!=this||!transitioning)return;
             transitioning=false;
-            screen.setClipBounds(null);morphSurface.setVisibility(View.GONE);
-            if(enter){screen.setAlpha(1);selectPayload.setAlpha(0);overlay.setBackgroundColor(0x88000000);updateActions();}
-            else{selectPayload.setAlpha(1);insetRoot.removeView(overlay);for(java.util.Map.Entry<View,Integer> e:accessibility.entrySet())e.getKey().setImportantForAccessibility(e.getValue());if(back!=null)back.remove();payloadManager=null;insetRoot.requestFocus();}
+            if(enter){updateActions();}
+            else{insetRoot.removeView(overlay);restoreModalAccessibility(accessibility);if(back!=null)back.remove();payloadManager=null;insetRoot.requestFocus();}
         }
         private void backAction(){
             if(busy||transitioning)return;
-            if(!checked.isEmpty()){checked.clear();adapter.notifyDataSetChanged();updateActions();}else dismiss();
+            if(!checked.isEmpty()){checked.clear();refreshSelection();}else dismiss();
         }
         private void dismiss(){
             if(busy||transitioning||closing)return;closing=true;transitioning=true;hideEditorKeyboard();transform(false);
         }
-        private void toggle(String key){if(!checked.add(key))checked.remove(key);adapter.notifyDataSetChanged();updateActions();}
+        private void toggle(String key){if(!checked.add(key))checked.remove(key);refreshSelection();}
+        private void refreshSelection(){
+            // Keep each attached MaterialCheckBox instance alive. Native state
+            // drawable transitions animate the check mark rather than rebinding rows.
+            for(int i=0;i<list.getChildCount();i++){
+                View child=list.getChildAt(i);if(!(child instanceof LinearLayout)||!(child.getTag() instanceof String))continue;
+                LinearLayout row=(LinearLayout)child;String key=(String)row.getTag();boolean selected=checked.contains(key);
+                boolean highlight=checked.isEmpty()?chosen!=null&&chosen.dir.getName().equals(key):selected;
+                row.setBackgroundColor(highlight?0xff284b46:0xff18232e);
+                TextView label=(TextView)((LinearLayout)row.getChildAt(0)).getChildAt(0);label.setTextColor(highlight?0xffb4f0df:0xffe2eaf4);
+                com.google.android.material.checkbox.MaterialCheckBox check=(com.google.android.material.checkbox.MaterialCheckBox)row.getChildAt(1);
+                if(check.isChecked()!=selected)check.setChecked(selected);
+            }
+            updateActions();
+        }
         private void reload(){
             all.clear();java.util.HashSet<String> existing=new java.util.HashSet<>();
             for(File f:PayloadStore.installedDirs(MainActivity.this)){all.add(new PayloadRow(f));existing.add(f.getName());}
@@ -1901,15 +2007,27 @@ public class MainActivity extends AppCompatActivity {
             visible.clear();for(PayloadRow r:all)if(r.query.contains(q))visible.add(r);
             empty.setText(all.isEmpty()?"暂无已安装载荷":"没有匹配的载荷");adapter.notifyDataSetChanged();updateActions();
         }
+        private void switchFooter(boolean multi){
+            if(footerInitialized&&footerMulti==multi)return;
+            boolean animate=footerInitialized&&motionEnabled()&&!transitioning&&screen.isShown();
+            footerInitialized=true;footerMulti=multi;
+            int epoch=++footerEpoch;View incoming=multi?multiFooter:normalFooter,outgoing=multi?normalFooter:multiFooter;
+            incoming.animate().cancel();outgoing.animate().cancel();incoming.animate().setStartDelay(0);outgoing.animate().setStartDelay(0);
+            incoming.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if(!animate){incoming.setAlpha(1);incoming.setTranslationY(0);incoming.setVisibility(View.VISIBLE);outgoing.setVisibility(View.INVISIBLE);outgoing.setAlpha(0);outgoing.setTranslationY(0);return;}
+            incoming.setAlpha(0);incoming.setTranslationY(dp(6));incoming.setVisibility(View.VISIBLE);
+            outgoing.animate().alpha(0).translationY(-dp(4)).setDuration(100).setInterpolator(MOTION_EXIT).withEndAction(()->{if(epoch==footerEpoch){outgoing.setVisibility(View.INVISIBLE);outgoing.setTranslationY(0);}}).start();
+            incoming.animate().alpha(1).translationY(0).setStartDelay(65).setDuration(190).setInterpolator(MOTION_ENTER).withEndAction(()->{if(epoch==footerEpoch)incoming.animate().setStartDelay(0);}).start();
+        }
         private void updateActions(){
             boolean multi=!checked.isEmpty();
             title.setText(busy?"正在删除…":multi?"已选择 "+checked.size()+" 项":"载荷管理");
-            normalFooter.setVisibility(multi?View.GONE:View.VISIBLE);multiFooter.setVisibility(multi?View.VISIBLE:View.GONE);
+            switchFooter(multi);
             String value=chosen==null?"未选择载荷":chosen.version;
             if(chosen!=null)for(PayloadRow r:all)if(r.dir.equals(chosen.dir)&&duplicate(r)){value+=" · "+build(r);break;}
             current.setText(value);
             selectAll.setText(checked.size()==all.size()?"取消全选":"全选");deleteSelected.setText("删除 ("+checked.size()+")");
-            selectAll.setEnabled(!busy);deleteSelected.setEnabled(!busy&&multi);close.setEnabled(!busy);searchToggle.setEnabled(!busy);search.setEnabled(!busy);
+            selectAll.setEnabled(!busy&&multi);deleteSelected.setEnabled(!busy&&multi);close.setEnabled(!busy);searchToggle.setEnabled(!busy);search.setEnabled(!busy);
             close.setContentDescription(multi?"退出多选":"关闭");close.setTooltipText(multi?"退出多选":"关闭");
         }
         private void confirm(){
