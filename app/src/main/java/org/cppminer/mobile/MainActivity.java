@@ -352,12 +352,34 @@ public class MainActivity extends AppCompatActivity {
         changePageHeading(pageId);
     }
     private void detach(View view){android.view.ViewParent p=view.getParent();if(p instanceof android.view.ViewGroup)((android.view.ViewGroup)p).removeView(view);}
-    private void pairCards(LinearLayout row,View first,View second,boolean expanded,int firstWeight,int secondWeight){
-        row.setOrientation(expanded?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);row.setGravity(Gravity.TOP);
-        LinearLayout.LayoutParams lp=expanded?new LinearLayout.LayoutParams(0,-1,firstWeight):new LinearLayout.LayoutParams(-1,-2);
-        LinearLayout.LayoutParams rp=expanded?new LinearLayout.LayoutParams(0,-1,secondWeight):new LinearLayout.LayoutParams(-1,-2);
-        if(expanded)rp.setMarginStart(dp(16));else rp.topMargin=dp(16);
-        first.setLayoutParams(lp);second.setLayoutParams(rp);
+    // Each tablet column owns its own vertical flow. A sensor expansion
+    // must not impose MATCH_PARENT height on the rate card or move the
+    // events card in the opposite column.
+    private void layoutOverview(LinearLayout home,LinearLayout left,LinearLayout right,
+            View rateCard,View deviceCard,View eventsCard,View sessionCard,boolean expanded){
+        boolean alreadyWide=left.getParent()==home&&right.getParent()==home&&home.getOrientation()==LinearLayout.HORIZONTAL
+            &&rateCard.getParent()==left&&eventsCard.getParent()==left&&deviceCard.getParent()==right&&sessionCard.getParent()==right;
+        boolean alreadyNarrow=home.getOrientation()==LinearLayout.VERTICAL&&rateCard.getParent()==home
+            &&deviceCard.getParent()==home&&eventsCard.getParent()==home&&sessionCard.getParent()==home;
+        if(expanded?alreadyWide:alreadyNarrow)return;
+        for(View card:new View[]{rateCard,deviceCard,eventsCard,sessionCard})detach(card);
+        home.removeAllViews();
+        home.setBaselineAligned(false);home.setGravity(Gravity.TOP);
+        if(expanded){
+            home.setOrientation(LinearLayout.HORIZONTAL);
+            // Independent WRAP_CONTENT columns preserve the existing 3:2
+            // width ratio without sharing a row's measured height.
+            home.addView(left,new LinearLayout.LayoutParams(0,-2,3));
+            LinearLayout.LayoutParams rightP=new LinearLayout.LayoutParams(0,-2,2);
+            rightP.setMarginStart(dp(16));home.addView(right,rightP);
+            add(left,rateCard,0);add(left,eventsCard,16);
+            add(right,deviceCard,0);add(right,sessionCard,16);
+        }else{
+            // Preserve the original phone/split-screen reading order.
+            home.setOrientation(LinearLayout.VERTICAL);
+            add(home,rateCard,0);add(home,deviceCard,16);
+            add(home,eventsCard,16);add(home,sessionCard,16);
+        }
     }
     private void setRowGap(View view,int gap){
         android.view.ViewGroup.LayoutParams raw=view.getLayoutParams();
@@ -1061,10 +1083,7 @@ public class MainActivity extends AppCompatActivity {
         separator(sessionCard,10);
         add(sessionCard,muted("矿池",12),0);sessionPool=text("未配置",14);sessionPool.setTextIsSelectable(true);add(sessionCard,sessionPool,4);
         View heroCard=(View)hero.getParent(),deviceCard=(View)dev.getParent(),eventCard=(View)events.getParent(),computeCard=(View)sessionCard.getParent();
-        detach(heroCard);detach(deviceCard);detach(eventCard);detach(computeCard);home.removeAllViews();home.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout homeTop=horizontal(),homeBottom=horizontal();add(home,homeTop,0);add(home,homeBottom,16);
-        homeTop.addView(heroCard);homeTop.addView(deviceCard);homeBottom.addView(eventCard);homeBottom.addView(computeCard);
-        pairCards(homeTop,heroCard,deviceCard,false,3,2);pairCards(homeBottom,eventCard,computeCard,false,3,2);
+        layoutOverview(home,homeLeft,homeRight,heroCard,deviceCard,eventCard,computeCard,false);
         LinearLayout form=card(settingsLeft,0);add(form,heading("矿池与账户"),0);add(form,muted("设置连接目标与收款地址",13),5);separator(form,10);
         pool=field(form,"矿池",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         wallet=field(form,"钱包 / 收款地址",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -1298,7 +1317,7 @@ public class MainActivity extends AppCompatActivity {
             sidebar.getLayoutParams().width=dp(expandedNav?216:88);sidebar.requestLayout();
             sideBrand.setGravity(expandedNav?Gravity.START:Gravity.CENTER_HORIZONTAL);sideBrand.setPadding(expandedNav?dp(8):0,dp(16),0,dp(12));sideWord.setGravity(Gravity.START);
             wideMenu.setLayoutParams(new LinearLayout.LayoutParams(-1,expandedNav?0:-2,expandedNav?1:0));
-            updateNavVisibility();pairCards(homeTop,heroCard,deviceCard,expanded,3,2);pairCards(homeBottom,eventCard,computeCard,expanded,3,2);columns(settings,settingsLeft,settingsRight,expanded);
+            updateNavVisibility();layoutOverview(home,homeLeft,homeRight,heroCard,deviceCard,eventCard,computeCard,expanded);columns(settings,settingsLeft,settingsRight,expanded);
             pageContentPad=expanded?24:16;fabMargin=pageContentPad;
             int pad=dp(pageContentPad);home.setPadding(pad,0,pad,home.getPaddingBottom());settings.setPadding(pad,0,pad,settings.getPaddingBottom());int logPad=dp(wideNav?pageContentPad:8);logs.setPadding(logPad,0,logPad,logPageBottom());
             int workspaceDp=(int)(widthDp-(wideNav?(expandedNav?216:88):0));
