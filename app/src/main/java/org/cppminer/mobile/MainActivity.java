@@ -83,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView pageTitle,sideWord;
     private LinearLayout toolbarBrand,logSearchHost;
     private int tabletSearchWidth=320;
+    private boolean searchChromeInitialized=false,searchChromeExpanded=false,searchChromeLogPage=false,searchChromeWide=false;
     private boolean tabletPaneAvailable=false,tabletPanePreferred=true,showInlineLogDiagnostics=false;
     private LinearLayout logSupportPane,logControlsHeader,logFilterRow,supportTemperatureRow;
     private View supportHvxTile,supportHmxTile,supportFallbackTile;
@@ -307,6 +308,15 @@ public class MainActivity extends AppCompatActivity {
     private void syncLogSearchChrome(){
         if(toolbarBrand==null||logSearchHost==null||logSearch==null||toolbarStatus==null)return;
         boolean logPage=pageId==3,expanded=logPage&&!wideNav&&logSearch.hasFocus();
+        boolean animateSearch=searchChromeInitialized&&logPage&&searchChromeLogPage&&!wideNav&&!searchChromeWide&&expanded!=searchChromeExpanded&&motionEnabled()&&topBar!=null&&topBar.isLaidOut();
+        if(animateSearch){
+            android.transition.TransitionSet transition=new android.transition.TransitionSet();
+            transition.setOrdering(android.transition.TransitionSet.ORDERING_TOGETHER);
+            android.transition.ChangeBounds bounds=new android.transition.ChangeBounds();bounds.addTarget(logSearchHost);bounds.setDuration(280);bounds.setInterpolator(MOTION_STANDARD);transition.addTransition(bounds);
+            android.transition.Fade fade=new android.transition.Fade();fade.addTarget(toolbarBrand);fade.addTarget(toolbarStatus);fade.addTarget(logSearchClear);fade.setDuration(180);transition.addTransition(fade);
+            android.transition.TransitionManager.beginDelayedTransition(topBar,transition);
+        }
+        searchChromeInitialized=true;searchChromeExpanded=expanded;searchChromeLogPage=logPage;searchChromeWide=wideNav;
         logSearchHost.setVisibility(logPage?View.VISIBLE:View.GONE);
         toolbarBrand.setVisibility(expanded?View.GONE:View.VISIBLE);
         toolbarStatus.setVisibility(expanded?View.GONE:View.VISIBLE);
@@ -455,10 +465,10 @@ public class MainActivity extends AppCompatActivity {
         else if(pass&&line.contains("_GATE"))title="✓  "+line.replace("[SUMMARY] ","").split(" ")[0];
         if(title!=null){if(eventRaw.size()==4){eventRaw.removeFirst();eventLabels.removeFirst();}eventRaw.addLast(line);eventLabels.addLast(title);}
     }
-    private void showEventDetails(){
+    private void showEventDetails(View anchor){
         String content;
         synchronized(logLock){content=String.join("\n\n",eventRaw);}
-        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("最近运行事件 · 原始日志").setMessage(content.isEmpty()?"暂无运行事件":content).setPositiveButton("关闭",null).show();
+        showAnchoredConfirm(anchor,"最近运行事件 · 原始日志",content.isEmpty()?"暂无运行事件":content,null,null,"关闭",null);
     }
     private void refreshOverview(){
         long now=android.os.SystemClock.elapsedRealtime();
@@ -1035,7 +1045,7 @@ public class MainActivity extends AppCompatActivity {
         details=muted("等待计算数据",12);details.setVisibility(View.GONE);add(hero,details,8);
         LinearLayout events=card(homeLeft,16);
         LinearLayout eventHeader=horizontal();add(events,eventHeader,0);eventHeader.addView(heading("最近运行事件"),new LinearLayout.LayoutParams(0,-2,1));
-        MaterialButton eventDetail=action("查看原文",true);eventDetail.setTextSize(12);eventDetail.setOnClickListener(v->showEventDetails());trailing(eventHeader,eventDetail,8);
+        MaterialButton eventDetail=action("查看原文",true);eventDetail.setTextSize(12);eventDetail.setOnClickListener(this::showEventDetails);trailing(eventHeader,eventDetail,8);
         separator(events,8);eventsView=muted("暂无运行事件",14);eventsView.setLineSpacing(dp(3),1f);eventsView.setMaxLines(9);add(events,eventsView,0);
         LinearLayout dev=card(homeRight,0);add(dev,heading("设备状态"),0);
         hardware=text(Build.MODEL+" · "+soc,12);add(dev,hardware,6);
@@ -1100,13 +1110,13 @@ public class MainActivity extends AppCompatActivity {
             if(running||engineBusy.get()||ExtremeSession.read(this)!=null){setExtremeChecked(extremeMode);return;}
             if(!checked){extremeMode=false;return;}
             setExtremeChecked(false);
-            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("极限模式：高温与设备损耗警告")
-                .setMessage("持续满负荷挖矿可能产生高温、增加电池老化和硬件损耗，极端情况下可能损坏设备。请做好主动散热，避免在密闭空间、被褥上或无人看管时运行。离开界面和熄屏不会自动停止；请使用通知栏或应用内的停止按钮。系统温控、电池过热保护仍然有效，但无法保证设备不会受损。")
-                .setNegativeButton("取消",null).setPositiveButton("我已了解风险，开启",(dd,ww)->{
+            showAnchoredConfirm(extremeSwitch,"极限模式：高温与设备损耗警告",
+                "持续满负荷挖矿可能产生高温、增加电池老化和硬件损耗，极端情况下可能损坏设备。请做好主动散热，避免在密闭空间、被褥上或无人看管时运行。离开界面和熄屏不会自动停止；请使用通知栏或应用内的停止按钮。系统温控、电池过热保护仍然有效，但无法保证设备不会受损。",null,null,"确认开启",()->{
+                    if(running||engineBusy.get()||ExtremeSession.read(this)!=null)return;
                     extremeMode=true;setExtremeChecked(true);
                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7502);
-                }).show();
+                });
         });
         separator(runCard,10);
         bridge=new AutoLabBridge(this,(id,file)->ui.post(()->acceptBridgeTask(id,file)));
@@ -1125,11 +1135,11 @@ public class MainActivity extends AppCompatActivity {
             if(running||engineBusy.get()||importBusy.get()||bridge.busy()||bridgeUnsafe){setDebugChecked(bridge.enabled());return;}
             if(!checked){disableLab();return;}
             setDebugChecked(false);
-            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("启用 ADB 调试模式")
-                .setMessage("允许持有本次随机令牌的已授权 ADB 主机安装可信 AMP 并启动挖矿。载荷包含原生代码；请勿将令牌或 ADB 授权交给不可信设备。熄屏仍保持连接并允许启动计算，持续消耗电量；请保持散热。关闭模式或退出应用后需要重新授权。")
-                .setNegativeButton("取消",null).setPositiveButton("启用",(d,w)->{
+            showAnchoredConfirm(debugSwitch,"启用 ADB 调试模式",
+                "允许持有本次随机令牌的已授权 ADB 主机安装可信 AMP 并启动挖矿。载荷包含原生代码；请勿将令牌或 ADB 授权交给不可信设备。熄屏仍保持连接并允许启动计算，持续消耗电量；请保持散热。关闭模式或退出应用后需要重新授权。",null,null,"启用",()->{
+                    if(running||engineBusy.get()||importBusy.get()||bridge.busy()||bridgeUnsafe)return;
                     enableLab();
-                }).show();
+                });
         });
         try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
         showPayload();
@@ -1921,7 +1931,8 @@ public class MainActivity extends AppCompatActivity {
         TextView detail=text(message,15);detail.setTextColor(0xffb7c6d4);detail.setLineSpacing(dp(3),1f);add(body,detail,endpoint==null?0:12);
         LinearLayout buttons=horizontal();add(dialog,buttons,20);
         MaterialButton cancel=action("取消",true),confirm=action(positive,false);cancel.setCornerRadius(dp(24));confirm.setCornerRadius(dp(24));confirm.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));confirm.setTextColor(0xff00382e);
-        buttons.addView(cancel,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams confirmP=new LinearLayout.LayoutParams(0,dp(48),1);confirmP.setMarginStart(dp(8));buttons.addView(confirm,confirmP);
+        if(action!=null)buttons.addView(cancel,new LinearLayout.LayoutParams(0,dp(48),1));
+        LinearLayout.LayoutParams confirmP=new LinearLayout.LayoutParams(0,dp(48),1);if(action!=null)confirmP.setMarginStart(dp(8));buttons.addView(confirm,confirmP);
         final boolean[] busy={true};final androidx.activity.OnBackPressedCallback[] back={null};
         java.util.function.Consumer<Runnable> dismiss=after->{
             if(busy[0])return;busy[0]=true;cancel.setEnabled(false);confirm.setEnabled(false);
@@ -2000,7 +2011,7 @@ public class MainActivity extends AppCompatActivity {
             screen=vertical(12);screen.setBackground(panel(0xff202b36,28));screen.setClipToOutline(true);screen.setClickable(true);screen.setFocusableInTouchMode(true);
             screen.setAlpha(0);overlay.addView(screen,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
             LinearLayout top=horizontal();top.setPadding(dp(8),dp(4),0,dp(4));add(screen,top,0);
-            title=text("载荷管理",22);title.setTypeface(Typeface.create(UI_FONT,500,false));title.setTextColor(0xffe2eaf4);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            title=text("管理载荷",22);title.setTypeface(Typeface.create(UI_FONT,500,false));title.setTextColor(0xffe2eaf4);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
             searchToggle=iconButton(R.drawable.ic_search_log,"搜索载荷");top.addView(searchToggle,new LinearLayout.LayoutParams(dp(48),dp(48)));
             close=iconButton(R.drawable.ic_close_menu,"关闭");top.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));close.setOnClickListener(x->backAction());
             searchBox=new TextInputLayout(MainActivity.this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
@@ -2130,7 +2141,7 @@ public class MainActivity extends AppCompatActivity {
         }
         private void updateActions(){
             boolean multi=!checked.isEmpty();
-            title.setText(busy?"正在删除…":multi?"已选择 "+checked.size()+" 项":"载荷管理");
+            title.setText(busy?"正在删除…":multi?"已选择 "+checked.size()+" 项":"管理载荷");
             switchFooter(multi);
             String value=chosen==null?"未选择载荷":chosen.version;
             if(chosen!=null)for(PayloadRow r:all)if(r.dir.equals(chosen.dir)&&duplicate(r)){value+=" · "+build(r);break;}
