@@ -1029,7 +1029,7 @@ public class MainActivity extends AppCompatActivity {
             if(logPageContent.getPaddingBottom()!=bottom)logPageContent.setPadding(logPageContent.getPaddingLeft(),logPageContent.getPaddingTop(),logPageContent.getPaddingRight(),bottom);
         }
         positionActionFab();syncPrimaryFab();
-        if(logSupportScroll!=null){int clearance=wideNav&&!editingIme?dp(ACTION_SIZE+8):0;if(logSupportScroll.getPaddingBottom()!=clearance)logSupportScroll.setPadding(0,0,0,clearance);}
+        if(logSupportScroll!=null){int supportClearance=wideNav&&!editingIme?dp(ACTION_SIZE+8):0;if(logSupportScroll.getPaddingBottom()!=supportClearance)logSupportScroll.setPadding(0,0,0,supportClearance);}
         if(logScroll!=null){
             // Only the copy FAB overlap needs scroll-end clearance now; the
             // navigation and system regions are outside the log card.
