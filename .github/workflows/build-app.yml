@@ -4,11 +4,18 @@ on:
     branches: [main]
     paths: ['app/**', 'build.gradle', 'settings.gradle', 'gradle.properties', '.github/workflows/build-app.yml', 'algorithms/**', 'licenses/**', 'THIRD_PARTY_NOTICES.md']
   workflow_dispatch:
+    inputs:
+      publish_app_1_1:
+        description: 'Publish stable Android app 1.1 (versionCode 644)'
+        type: boolean
+        default: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   app:
     runs-on: ubuntu-latest
+    env:
+      PUBLISH_APP_1_1: ${{ (github.event_name == 'push' && github.event.head_commit.message == 'Build and publish Andromining Android app 1.1') || (github.event_name == 'workflow_dispatch' && inputs.publish_app_1_1) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -31,6 +38,18 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
       - name: Audit public stable kernel source
         run: python3 algorithms/pearl-v75/audit_fold.py
+      - name: Resolve APK version and publication gate
+        run: |
+          set -euo pipefail
+          version=$(sed -n "s/^[[:space:]]*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
+          code=$(sed -n 's/^[[:space:]]*versionCode \([0-9]*\).*/\1/p' app/build.gradle)
+          test -n "$version" && test -n "$code"
+          if [ "$PUBLISH_APP_1_1" = true ]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$version" = 1.1 && test "$code" = 644
+          fi
+          echo "APP_APK=Andromining-${version}-Universal.apk" >> "$GITHUB_ENV"
+          echo "APP_ARTIFACT=Andromining-${version}-Universal" >> "$GITHUB_ENV"
       - name: Compile universal APK (no mining engines)
         env:
           SIGNING_KEY_B64: ${{ secrets.ANDROMINING_KEYSTORE_B64 }}
@@ -42,9 +61,9 @@ jobs:
           set -euo pipefail
           rm -rf app/src/main/jniLibs app/src/main/assets/dsp-v75 app/src/main/assets/dsp-v79 app/src/main/assets/dsp-v75-hvx45 app/src/main/assets/kernels
           gradle --build-cache --no-daemon --console=plain assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk Andromining-1.1-preview10-Universal.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$APP_APK"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          apk=Andromining-1.1-preview10-Universal.apk
+          apk="$APP_APK"
           if [ -n "$SIGNING_KEY_B64$SIGNING_STORE_PASSWORD$SIGNING_KEY_PASSWORD$SIGNING_KEY_ALIAS$SIGNING_CERT_SHA256" ]; then
             : "${SIGNING_KEY_B64:?Missing keystore secret}" "${SIGNING_STORE_PASSWORD:?Missing store password}" "${SIGNING_KEY_PASSWORD:?Missing key password}" "${SIGNING_KEY_ALIAS:?Missing alias}" "${SIGNING_CERT_SHA256:?Missing pinned certificate}"
             umask 077
@@ -63,19 +82,51 @@ jobs:
             echo 'TEMPORARY_DEBUG_SIGNING: not upgrade-compatible across builds' | tee -a signing-cert.txt
             echo "::warning::Temporary debug signing; configure persistent signing before distributing updates."
           fi
-          unzip -Z1 Andromining-1.1-preview10-Universal.apk > apk-contents.txt
+          unzip -Z1 "$APP_APK" > apk-contents.txt
           if grep -E 'libcppminer|libpearlx|assets/dsp-' apk-contents.txt; then exit 1; fi
-          sha256sum Andromining-1.1-preview10-Universal.apk > SHA256.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APP_APK" | tee apk-badging.txt
+          if [ "$PUBLISH_APP_1_1" = true ]; then
+            grep -F "package: name='org.andromining.mobile' versionCode='644' versionName='1.1'" apk-badging.txt
+          fi
+          sha256sum "$APP_APK" > SHA256.txt
           mkdir -p release-notices
           cp LICENSE THIRD_PARTY_NOTICES.md release-notices/
           cp -R licenses release-notices/
       - uses: actions/upload-artifact@v4
+        if: env.PUBLISH_APP_1_1 != 'true'
         with:
-          name: Andromining-1.1-preview10-Universal
+          name: ${{ env.APP_ARTIFACT }}
           path: |
-            Andromining-1.1-preview10-Universal.apk
+            ${{ env.APP_APK }}
             SHA256.txt
             signing-cert.txt
             apk-contents.txt
             release-notices/
           if-no-files-found: error
+      - name: Publish stable Android app 1.1
+        if: env.PUBLISH_APP_1_1 == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=app-v1.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          zip -qr Andromining-1.1-Notices.zip release-notices
+          cat > release-notes.md <<'EOF'
+          Andromining universal Android app 1.1 (versionCode 644).
+
+          - Unified touch-origin mint ripple feedback for configuration export and connection-token copy.
+          - Unified anchored dialogs, reversible phone log search expansion and animated unavailable sensor section.
+          - Consistent payload management title and preview15 FAB refinements.
+          - AMP payloads are independent and are not bundled in the APK.
+          - Device UI validation is not part of this build.
+          EOF
+          if grep -q '^PERSISTENT_SIGNING=PASS$' signing-cert.txt; then
+            echo 'Persistent signing certificate verified.' >> release-notes.md
+          else
+            echo '**Signing:** temporary debug certificate; Android may reject upgrades from previously signed APKs. Back up configuration before reinstalling.' >> release-notes.md
+          fi
+          gh release create "$tag" "$APP_APK" SHA256.txt signing-cert.txt apk-contents.txt apk-badging.txt Andromining-1.1-Notices.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Andromining 1.1" --notes-file release-notes.md --latest
