@@ -34,7 +34,7 @@ final class DashboardViews {
         private final Typeface chartFont=Typeface.create("sans-serif-condensed",Typeface.NORMAL);
         private final Path line=new Path(),area=new Path();
         RateChart(Context c){super(c);setNativeMode(false);}
-        void setNativeMode(boolean mode){nativeMode=mode;revision++;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒，矿工API统计窗口值");invalidate();}
+        void setNativeMode(boolean mode){nativeMode=mode;revision++;setContentDescription(mode?"最近60秒，按实际RPC完成时间采样，目标500毫秒":"最近60秒算力采样");invalidate();}
         void reset(){size=head=0;frozenAt=0;revision++;invalidate();}
         void add(double x,long at){if(!Double.isFinite(x)||x<0||at<=0)return;
             if(size>0&&at<=times[(head+data.length-1)%data.length])return;

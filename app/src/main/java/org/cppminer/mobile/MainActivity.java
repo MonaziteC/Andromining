@@ -671,12 +671,10 @@ public class MainActivity extends AppCompatActivity {
         View shade=((FrameLayout)overlay).getChildAt(0);shade.animate().cancel();shade.animate().alpha(0).setDuration(150).setInterpolator(MOTION_EXIT).start();
         for(int i=0;i<copyMenuItems.size();i++){
             View item=copyMenuItems.get(i);item.setEnabled(false);item.animate().cancel();
-            item.animate().alpha(0).scaleX(.65f).scaleY(.65f).translationY(dp(32-i*8)).setStartDelay(i*20L).setDuration(150).setInterpolator(MOTION_EXIT).start();
+            android.view.ViewPropertyAnimator exit=item.animate().alpha(0).scaleX(.65f).scaleY(.65f).translationY(dp(32-i*8)).setStartDelay(i*20L).setDuration(150).setInterpolator(MOTION_EXIT);
+            if(i==copyMenuItems.size()-1)exit.withEndAction(()->{if(copyOverlay==overlay){closeCopyMenu();if(after!=null)after.run();}});
+            exit.start();
         }
-        // End action belongs to the last item, not a wall-clock delay, so
-        // system animator scaling and interrupted navigation are respected.
-        View last=copyMenuItems.get(copyMenuItems.size()-1);
-        last.animate().withEndAction(()->{if(copyOverlay==overlay){closeCopyMenu();if(after!=null)after.run();}});
     }
     private void closeCopyMenu(){
         if(copyOverlay==null)return;
@@ -759,7 +757,7 @@ public class MainActivity extends AppCompatActivity {
         fab.setImageResource(icon);fab.setImageTintList(ColorStateList.valueOf(ink));fab.setBackgroundTintList(ColorStateList.valueOf(bg));
     }
     private void resetFab(FloatingActionButton fab,boolean visible){
-        fab.animate().cancel();fab.setScaleX(1);fab.setScaleY(1);
+        fab.animate().cancel();fab.animate().setStartDelay(0);fab.setScaleX(1);fab.setScaleY(1);
         fab.setAlpha(fab.isEnabled()?1f:.55f);fab.setVisibility(visible?View.VISIBLE:View.GONE);fab.setClickable(visible);
     }
     private void syncPrimaryFab(){
@@ -780,7 +778,14 @@ public class MainActivity extends AppCompatActivity {
         if(old==target){
             if(!fabSwitching){resetFab(target,true);resetFab(logs?miningActionFab:logActionFab,false);}return;
         }
-        final int epoch=++fabSwitchEpoch;fabSwitching=false;primaryFab=target;
+        final int epoch=++fabSwitchEpoch;
+        if(fabSwitching){
+            // Rapid reversal: the previously selected destination may not yet
+            // be on screen. Cancel both animators, then use a single settled FAB.
+            fabSwitching=false;primaryFab=target;
+            resetFab(miningActionFab,target==miningActionFab);resetFab(logActionFab,target==logActionFab);return;
+        }
+        fabSwitching=false;primaryFab=target;
         target.animate().cancel();
         if(old==null||!old.isShown()||!motionEnabled()){if(old!=null)resetFab(old,false);resetFab(target,true);return;}
         fabSwitching=true;old.animate().cancel();old.setClickable(false);target.setClickable(false);target.setVisibility(View.GONE);
@@ -793,7 +798,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
     private void onPrimaryFabClick(){
-        if(fabSwitching)return;
+        if(fabSwitching||payloadManager!=null)return;
         if(pageId==3){if(copyOverlay!=null)animateCloseCopyMenu(null);else openCopyMenu();return;}
         if(running){halt("手动停止");return;}
         begin();
@@ -1156,6 +1161,7 @@ public class MainActivity extends AppCompatActivity {
             int id=item.getItemId();if(id==pageId)return true;
             if(payloadManager!=null)return false;
             closeCopyMenu();
+            android.transition.TransitionManager.endTransitions(frame);
             if(motionEnabled()){
                 com.google.android.material.transition.platform.MaterialFadeThrough fade=new com.google.android.material.transition.platform.MaterialFadeThrough();
                 fade.addTarget(homeFrame);fade.addTarget(config);fade.addTarget(logFrame);fade.setDuration(300);
@@ -1697,10 +1703,16 @@ public class MainActivity extends AppCompatActivity {
             insetRoot.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
             back=new androidx.activity.OnBackPressedCallback(true){@Override public void handleOnBackPressed(){backAction();}};getOnBackPressedDispatcher().addCallback(MainActivity.this,back);
             transitioning=true;
-            overlay.post(()->{
-                if(payloadManager!=this||isDestroyed())return;
-                screen.requestFocus();for(int i=0;i<visible.size();i++)if(chosen!=null&&chosen.dir.equals(visible.get(i).dir)){list.setSelection(Math.max(0,i-1));break;}
-                transform(true);
+            // Wait for the popup to have its actual measured size before
+            // capturing the two containers, including the current-row scroll.
+            overlay.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
+                public boolean onPreDraw(){
+                    if(overlay.getViewTreeObserver().isAlive())overlay.getViewTreeObserver().removeOnPreDrawListener(this);
+                    if(payloadManager!=PayloadManager.this||isDestroyed())return true;
+                    screen.requestFocus();for(int i=0;i<visible.size();i++)if(chosen!=null&&chosen.dir.equals(visible.get(i).dir)){list.setSelection(Math.max(0,i-1));break;}
+                    overlay.post(()->{if(payloadManager==PayloadManager.this&&!isDestroyed())transform(true);});
+                    return true;
+                }
             });
         }
         private void transform(boolean enter){
@@ -1717,8 +1729,8 @@ public class MainActivity extends AppCompatActivity {
             t.setDuration(enter?400:250);t.setInterpolator(MOTION_STANDARD);
             t.addListener(new android.transition.Transition.TransitionListener(){
                 public void onTransitionStart(android.transition.Transition tr){}
-                public void onTransitionEnd(android.transition.Transition tr){finishTransform(enter);}
-                public void onTransitionCancel(android.transition.Transition tr){finishTransform(enter);}
+                public void onTransitionEnd(android.transition.Transition tr){ui.post(()->finishTransform(enter));}
+                public void onTransitionCancel(android.transition.Transition tr){ui.post(()->finishTransform(enter));}
                 public void onTransitionPause(android.transition.Transition tr){}
                 public void onTransitionResume(android.transition.Transition tr){}
             });
@@ -1764,7 +1776,7 @@ public class MainActivity extends AppCompatActivity {
             current.setText(value);
             selectAll.setText(checked.size()==all.size()?"取消全选":"全选");deleteSelected.setText("删除 ("+checked.size()+")");
             selectAll.setEnabled(!busy);deleteSelected.setEnabled(!busy&&multi);close.setEnabled(!busy);searchToggle.setEnabled(!busy);search.setEnabled(!busy);
-            close.setImageResource(multi?R.drawable.ic_close_menu:R.drawable.ic_close_menu);close.setContentDescription(multi?"退出多选":"关闭");
+            close.setContentDescription(multi?"退出多选":"关闭");close.setTooltipText(multi?"退出多选":"关闭");
         }
         private void confirm(){
             if(busy||transitioning||managementBlocked())return;
