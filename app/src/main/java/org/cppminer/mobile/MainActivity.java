@@ -684,18 +684,18 @@ public class MainActivity extends AppCompatActivity {
         supportTemperatureRow.setVisibility(View.GONE);
         LinearLayout powerRow=horizontal();add(content,powerRow,6);LinearLayout power=supportTile(powerRow,"电池净功率",false,0);supportPower=tileValue(power);
         supportPowerNote=muted("暂无电池功率数据",11);add(power,supportPowerNote,2);
-        separator(content,8);add(content,heading("会话诊断"),0);
-        LinearLayout diagnostics=horizontal();add(content,diagnostics,6);
-        LinearLayout pass=supportTile(diagnostics,"通过",true,0),summary=supportTile(diagnostics,"摘要",true,6),issues=supportTile(diagnostics,"警告",true,6);
-        supportPass=tileValue(pass);supportSummary=tileValue(summary);supportIssues=tileValue(issues);
-        issues.setContentDescription("查看警告和错误");issues.setTooltipText("警告 / 错误");issues.setOnClickListener(x->showWarningLog());
-        LinearLayout memoryRow=horizontal();add(content,memoryRow,8);
+        LinearLayout memoryRow=horizontal();add(content,memoryRow,6);
         LinearLayout memoryTile=supportTile(memoryRow,"内存使用率",false,0);supportMemory=tileValue(memoryTile);
         supportMemoryBar=new com.google.android.material.progressindicator.LinearProgressIndicator(this);
         supportMemoryBar.setMax(100);supportMemoryBar.setIndicatorColor(0xff96e1ce);supportMemoryBar.setTrackColor(0xff405163);
         supportMemoryBar.setTrackThickness(dp(4));supportMemoryBar.setTrackCornerRadius(dp(2));
         supportMemoryBar.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams memoryP=new LinearLayout.LayoutParams(-1,dp(4));memoryP.topMargin=dp(8);memoryTile.addView(supportMemoryBar,memoryP);
+        separator(content,8);add(content,heading("会话诊断"),0);
+        LinearLayout diagnostics=horizontal();add(content,diagnostics,6);
+        LinearLayout pass=supportTile(diagnostics,"通过",true,0),summary=supportTile(diagnostics,"摘要",true,6),issues=supportTile(diagnostics,"警告",true,6);
+        supportPass=tileValue(pass);supportSummary=tileValue(summary);supportIssues=tileValue(issues);
+        issues.setContentDescription("查看警告和错误");issues.setTooltipText("警告 / 错误");issues.setOnClickListener(x->showWarningLog());
         pane.setVisibility(View.GONE);return pane;
     }
     private int actionFabGravity(){return Gravity.BOTTOM|(wideNav?Gravity.RIGHT:Gravity.CENTER_HORIZONTAL);}
