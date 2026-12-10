@@ -1966,7 +1966,7 @@ public class MainActivity extends AppCompatActivity {
     }
     // Capture once per transition, not once per animation frame. The snapshot
     // is only a transient render surface; the real dialog retains its state.
-    private android.graphics.Bitmap modalSnapshot(View view){
+    private android.graphics.Bitmap modalContentSnapshot(View view){
         int width=Math.max(1,view.getWidth()),height=Math.max(1,view.getHeight());
         // Bound the temporary pixel buffer on high-density tablets.
         float scale=(float)Math.min(1.0,Math.sqrt(4000000.0/((double)width*height)));
@@ -1975,9 +1975,19 @@ public class MainActivity extends AppCompatActivity {
         android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);
         canvas.scale(bitmapWidth/(float)width,bitmapHeight/(float)height);
         float alpha=view.getAlpha();
-        // View.draw captures the local contents rather than its parent-space
-        // transformation. Normalize alpha for a hidden anchor or dialog.
-        try{view.setAlpha(1f);view.draw(canvas);}finally{view.setAlpha(alpha);}
+        android.graphics.drawable.Drawable background=view.getBackground();
+        int backgroundAlpha=background==null?255:background.getAlpha();
+        // The traveling surface is drawn only once by the morph. Capture
+        // foreground content without the original button/dialog background,
+        // so an incoming opaque screenshot cannot erase the outgoing label.
+        try{
+            view.setAlpha(1f);
+            if(background!=null)background.setAlpha(0);
+            view.draw(canvas);
+        }finally{
+            if(background!=null)background.setAlpha(backgroundAlpha);
+            view.setAlpha(alpha);
+        }
         return bitmap;
     }
     private void animateAnchoredModal(FrameLayout overlay,LinearLayout screen,View anchor,boolean enter,Runnable done){
@@ -1992,8 +2002,8 @@ public class MainActivity extends AppCompatActivity {
         final android.graphics.RectF from=source,to=dest;
         final android.graphics.Bitmap anchorBitmap,dialogBitmap;
         try{
-            anchorBitmap=modalSnapshot(anchor);
-            dialogBitmap=modalSnapshot(screen);
+            anchorBitmap=modalContentSnapshot(anchor);
+            dialogBitmap=modalContentSnapshot(screen);
         }catch(RuntimeException|OutOfMemoryError unavailable){
             finish.run();return;
         }
@@ -2005,33 +2015,52 @@ public class MainActivity extends AppCompatActivity {
         final android.animation.ArgbEvaluator colors=new android.animation.ArgbEvaluator();
         View morph=new View(this){
             @Override protected void onDraw(android.graphics.Canvas c){
-                float p=progress[0],radius=motionLerp(dp(14),dp(28),p);
+                float p=progress[0];
+                float startRadius=anchor instanceof MaterialButton?((MaterialButton)anchor).getCornerRadius():dp(14);
+                float radius=motionLerp(startRadius,dp(28),p);
+                radius=Math.min(radius,Math.min(shape.width(),shape.height())/2f);
+                surfacePaint.setStyle(android.graphics.Paint.Style.FILL);
                 surfacePaint.setColor((Integer)colors.evaluate(p,0xff1a2330,0xff202b36));
                 c.drawRoundRect(shape,radius,radius,surfacePaint);
+                if(anchor instanceof MaterialButton&&p<.65f){
+                    MaterialButton button=(MaterialButton)anchor;
+                    ColorStateList stroke=button.getStrokeColor();
+                    int strokeColor=stroke==null?0xff405163:stroke.getDefaultColor();
+                    int strokeWidth=button.getStrokeWidth();
+                    if(strokeWidth>0){
+                        surfacePaint.setStyle(android.graphics.Paint.Style.STROKE);
+                        surfacePaint.setStrokeWidth(strokeWidth);surfacePaint.setColor(strokeColor);
+                        surfacePaint.setAlpha(Math.round(android.graphics.Color.alpha(strokeColor)*(1f-motionSmooth(p/.65f))));
+                        contentBounds.set(shape);contentBounds.inset(strokeWidth/2f,strokeWidth/2f);
+                        float sr=Math.max(0f,radius-strokeWidth/2f);
+                        c.drawRoundRect(contentBounds,sr,sr,surfacePaint);
+                    }
+                }
                 int save=c.save();
                 mask.reset();mask.addRoundRect(shape,radius,radius,android.graphics.Path.Direction.CW);c.clipPath(mask);
-                // Both content layers use the evolving container's local
-                // coordinates. Nothing is drawn at the final screen location
-                // until the transition reaches its destination.
-                float anchorOpacity=1f-motionSmooth(p/.32f);
-                if(anchorOpacity>0f){
+                // A complementary crossfade, not two independently delayed
+                // fades. At every point at least one content layer is >=50%.
+                // Both travel with the same moving container; never reveal a
+                // stationary final-position layout or a blank moving frame.
+                float mix=motionSmooth((p-.12f)/.58f);
+                if(mix<1f){
                     float w=anchor.getWidth(),h=anchor.getHeight();
+                    float scale=Math.min(1f,Math.min(shape.width()/Math.max(1f,w),shape.height()/Math.max(1f,h)));
+                    w*=scale;h*=scale;
                     contentBounds.set(shape.centerX()-w/2f,shape.centerY()-h/2f,shape.centerX()+w/2f,shape.centerY()+h/2f);
-                    bitmapPaint.setAlpha(Math.round(255*anchorOpacity));
+                    bitmapPaint.setAlpha(Math.round(255*(1f-mix)));
                     c.drawBitmap(anchorBitmap,null,contentBounds,bitmapPaint);
                 }
-                float dialogOpacity=motionSmooth((p-.28f)/.48f);
-                if(dialogOpacity>0f){
-                    // Fit width uniformly: text and icons keep their aspect
-                    // ratio. The top edge follows the moving container;
-                    // additional rows are revealed as its height grows.
-                    // When the source is wider than the target, center the
-                    // dialog rather than stretching its typography.
+                if(mix>0f){
+                    // Uniform scaling from the current width, clipped by the
+                    // current height. Pin the header to the moving top edge
+                    // so title and frame travel together; reveal the body as
+                    // the container grows. This avoids tiny whole-dialog text.
                     float scale=Math.min(1f,shape.width()/Math.max(1f,to.width()));
                     float w=to.width()*scale,h=to.height()*scale;
                     float x=shape.centerX()-w/2f,y=shape.top+Math.max(0f,(shape.height()-h)/2f);
                     contentBounds.set(x,y,x+w,y+h);
-                    bitmapPaint.setAlpha(Math.round(255*dialogOpacity));
+                    bitmapPaint.setAlpha(Math.round(255*mix));
                     c.drawBitmap(dialogBitmap,null,contentBounds,bitmapPaint);
                 }
                 c.restoreToCount(save);
