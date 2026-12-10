@@ -63,8 +63,11 @@ public class MainActivity extends AppCompatActivity {
     private DashboardViews.RateChart chart;
     private DashboardViews.SensorGrid sensors;
     private ThermalMonitor thermalMonitor;
-    private FloatingActionButton primaryFab;
-    private int primaryFabIcon=0;
+    private FloatingActionButton primaryFab,miningActionFab,logActionFab;
+    private int fabSwitchEpoch=0;
+    private boolean fabSwitching=false,copyMenuClosing=false;
+    private final ArrayList<View> copyMenuItems=new ArrayList<>();
+    private PayloadManager payloadManager;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
     private androidx.activity.OnBackPressedCallback copyBack;
@@ -588,12 +591,18 @@ public class MainActivity extends AppCompatActivity {
         p.rightMargin=wideNav?dp(fabMargin):0;p.bottomMargin=fabBottomMargin();return p;
     }
     private void positionActionFab(){
-        if(primaryFab==null||!(primaryFab.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
-        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)primaryFab.getLayoutParams();
-        if(p.gravity!=actionFabGravity()||p.bottomMargin!=fabBottomMargin()||p.rightMargin!=(wideNav?dp(fabMargin):0))
-            primaryFab.setLayoutParams(actionFabParams());
-        primaryFab.setTranslationX(!wideNav&&sideBySide?phoneFabCenterOffset():0);
+        for(FloatingActionButton fab:new FloatingActionButton[]{miningActionFab,logActionFab}){
+            if(fab==null||!(fab.getLayoutParams() instanceof FrameLayout.LayoutParams))continue;
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)fab.getLayoutParams();
+            if(p.gravity!=actionFabGravity()||p.bottomMargin!=fabBottomMargin()||p.rightMargin!=(wideNav?dp(fabMargin):0))fab.setLayoutParams(actionFabParams());
+            fab.setTranslationX(!wideNav&&sideBySide?phoneFabCenterOffset():0);
+        }
     }
+    private static final android.view.animation.Interpolator MOTION_ENTER=new android.view.animation.PathInterpolator(.05f,.7f,.1f,1f);
+    private static final android.view.animation.Interpolator MOTION_EXIT=new android.view.animation.PathInterpolator(.3f,0f,.8f,.15f);
+    private static final android.view.animation.Interpolator MOTION_STANDARD=new android.view.animation.PathInterpolator(.2f,0f,0f,1f);
+    private boolean motionEnabled(){return android.animation.ValueAnimator.areAnimatorsEnabled()&&!isDestroyed();}
+
     private int copyMenuRightMargin(){
         if(wideNav)return dp(fabMargin);
         int width=insetRoot.getWidth()-insetRoot.getPaddingLeft()-insetRoot.getPaddingRight();
@@ -619,38 +628,63 @@ public class MainActivity extends AppCompatActivity {
         new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("警告 / 错误").setMessage(result.length()==0?"最近缓冲区暂无警告或错误":result.toString()).setPositiveButton("关闭",null).show();
     }
     private void openCopyMenu(){
-        if(copyOverlay!=null)return;
+        if(copyOverlay!=null||fabSwitching||pageId!=3||tabletSupportVisible())return;
         hideEditorKeyboard();
-        FrameLayout overlay=new FrameLayout(this);overlay.setBackgroundColor(0xA010151D);
-        overlay.setOnClickListener(v->closeCopyMenu());overlay.setClickable(true);
+        FrameLayout overlay=new FrameLayout(this);
+        View shade=new View(this);shade.setBackgroundColor(0x88000000);overlay.addView(shade,new FrameLayout.LayoutParams(-1,-1));shade.setOnClickListener(v->animateCloseCopyMenu(null));
         LinearLayout menu=vertical(0);menu.setGravity(Gravity.RIGHT);
         FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.RIGHT);
-        mp.rightMargin=copyMenuRightMargin();mp.bottomMargin=fabBottomMargin()+dp(68);
+        mp.rightMargin=copyMenuRightMargin();mp.bottomMargin=fabBottomMargin()+dp(60);
         overlay.addView(menu,mp);
         String[] labels={"复制摘要","复制完整日志","导出 .log"};
         int[] icons={R.drawable.ic_summary_copy,R.drawable.ic_copy_menu,R.drawable.ic_export_log};
         Runnable[] actions={this::copySummary,this::copyFullLog,this::exportLog};
+        copyMenuItems.clear();copyMenuClosing=false;
         for(int i=0;i<labels.length;i++){
             final Runnable run=actions[i];MaterialButton item=action(labels[i],false);
             item.setIconResource(icons[i]);item.setIconSize(dp(24));item.setIconPadding(dp(12));
             item.setIconTint(ColorStateList.valueOf(0xffc5f1e5));item.setTextColor(0xffc5f1e5);
             item.setBackgroundTintList(ColorStateList.valueOf(0xff284b46));item.setCornerRadius(dp(28));
-            item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(204),dp(56));ip.bottomMargin=dp(8);menu.addView(item,ip);
-            item.setOnClickListener(v->{closeCopyMenu();run.run();});
+            item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);item.setElevation(dp(3));
+            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-2,dp(56));ip.bottomMargin=dp(8);menu.addView(item,ip);
+            item.setOnClickListener(v->animateCloseCopyMenu(run));copyMenuItems.add(item);
         }
-        copyOverlay=overlay;syncPrimaryFab();
-        logContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        logFrame.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        copyOverlay=overlay;logContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        logFrame.addView(overlay,new FrameLayout.LayoutParams(-1,-1));syncPrimaryFab();
         if(copyBack!=null)copyBack.setEnabled(true);
-        primaryFab.requestFocus();menu.setAlpha(0f);menu.setTranslationY(dp(12));menu.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        if(motionEnabled()){
+            shade.setAlpha(0);shade.animate().alpha(1).setDuration(180).setInterpolator(MOTION_ENTER).start();
+            for(int i=0;i<copyMenuItems.size();i++){
+                View item=copyMenuItems.get(i);int order=copyMenuItems.size()-1-i;
+                item.setAlpha(0);item.setScaleX(.65f);item.setScaleY(.65f);item.setTranslationY(dp(16+order*16));item.setEnabled(false);
+                item.post(()->{if(copyOverlay!=overlay||copyMenuClosing)return;item.setPivotX(item.getWidth());item.setPivotY(item.getHeight());
+                    item.animate().alpha(1).scaleX(1).scaleY(1).translationY(0).setStartDelay(order*30L).setDuration(220).setInterpolator(MOTION_ENTER)
+                        .withEndAction(()->{if(copyOverlay==overlay&&!copyMenuClosing)item.setEnabled(true);}).start();});
+            }
+        }
+        primaryFab.requestFocus();
+    }
+    private void animateCloseCopyMenu(Runnable after){
+        if(copyOverlay==null||copyMenuClosing)return;
+        if(!motionEnabled()){closeCopyMenu();if(after!=null)after.run();return;}
+        copyMenuClosing=true;View overlay=copyOverlay;
+        View shade=((FrameLayout)overlay).getChildAt(0);shade.animate().cancel();shade.animate().alpha(0).setDuration(150).setInterpolator(MOTION_EXIT).start();
+        for(int i=0;i<copyMenuItems.size();i++){
+            View item=copyMenuItems.get(i);item.setEnabled(false);item.animate().cancel();
+            item.animate().alpha(0).scaleX(.65f).scaleY(.65f).translationY(dp(32-i*8)).setStartDelay(i*20L).setDuration(150).setInterpolator(MOTION_EXIT).start();
+        }
+        // End action belongs to the last item, not a wall-clock delay, so
+        // system animator scaling and interrupted navigation are respected.
+        View last=copyMenuItems.get(copyMenuItems.size()-1);
+        last.animate().withEndAction(()->{if(copyOverlay==overlay){closeCopyMenu();if(after!=null)after.run();}});
     }
     private void closeCopyMenu(){
         if(copyOverlay==null)return;
-        logFrame.removeView(copyOverlay);copyOverlay=null;
+        View overlay=copyOverlay;copyOverlay=null;copyMenuClosing=false;
+        for(View item:copyMenuItems)item.animate().cancel();copyMenuItems.clear();
+        logFrame.removeView(overlay);
         logContent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         syncPrimaryFab();if(copyBack!=null)copyBack.setEnabled(false);
-        if(pageId==3&&logFrame.isShown()&&primaryFab.isShown())primaryFab.requestFocus();
     }
     // Keep the exact rendered snapshot while the reader is above the bottom.
     // The disk log and bounded ingestion buffers continue to receive every line.
@@ -698,25 +732,69 @@ public class MainActivity extends AppCompatActivity {
     private void syncFab(){
         syncPrimaryFab();lastOverviewUi=0;refreshOverview();refreshBridgeUi();
     }
-    private void syncPrimaryFab(){
-        if(primaryFab==null)return;
-        boolean logs=pageId==3,stopping=!running&&engineBusy.get();
-        boolean enabled=logs||running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null));
-        String label=logs?(copyOverlay==null?"复制与导出":"关闭复制菜单"):running?"停止挖矿":stopping?"停止中…":importBusy.get()?(deletingPayloads?"删除中…":"导入中…"):"开始挖矿";
-        int icon=logs?(copyOverlay==null?R.drawable.ic_copy_menu:R.drawable.ic_close_menu):running||stopping?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining;
-        primaryFab.setEnabled(enabled);
-        if(primaryFabIcon!=icon){
-            primaryFabIcon=icon;primaryFab.setImageResource(icon);
-            boolean stop=icon==R.drawable.ic_stop_mining;
-            primaryFab.setBackgroundTintList(ColorStateList.valueOf(stop?0xffffb4ab:0xff96e1ce));
-            primaryFab.setImageTintList(ColorStateList.valueOf(stop?0xff690005:0xff00382e));
+    private void updateFabIcon(FloatingActionButton fab,int icon,boolean animate){
+        Integer previous=fab.getTag() instanceof Integer?(Integer)fab.getTag():null;
+        if(previous!=null&&previous==icon)return;
+        fab.setTag(icon);
+        boolean stop=icon==R.drawable.ic_stop_mining;
+        int ink=stop?0xff690005:0xff00382e,bg=stop?0xffffb4ab:0xff96e1ce;
+        boolean miningChange=previous!=null&&(previous==R.drawable.ic_stop_mining||previous==R.drawable.ic_pickaxe_mining)
+            &&(icon==R.drawable.ic_stop_mining||icon==R.drawable.ic_pickaxe_mining);
+        if(animate&&motionEnabled()&&fab.isShown()&&miningChange){
+            android.graphics.drawable.Drawable from=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,previous);
+            android.graphics.drawable.Drawable to=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,icon);
+            if(from!=null&&to!=null){
+                from=from.mutate();to=to.mutate();from.setTint(previous==R.drawable.ic_stop_mining?0xff690005:0xff00382e);to.setTint(ink);
+                fab.setImageTintList(null);
+                android.graphics.drawable.TransitionDrawable cross=new android.graphics.drawable.TransitionDrawable(new android.graphics.drawable.Drawable[]{from,to});
+                cross.setCrossFadeEnabled(true);fab.setImageDrawable(cross);cross.startTransition(180);
+                // Keep the action surface in place; interpolate its semantic colors.
+                final int start=fab.getBackgroundTintList()==null?bg:fab.getBackgroundTintList().getDefaultColor();
+                android.animation.ValueAnimator color=android.animation.ValueAnimator.ofArgb(start,bg);
+                color.setDuration(200);color.setInterpolator(MOTION_STANDARD);
+                color.addUpdateListener(x->{if(Integer.valueOf(icon).equals(fab.getTag()))fab.setBackgroundTintList(ColorStateList.valueOf((Integer)x.getAnimatedValue()));});
+                color.start();return;
+            }
         }
-        primaryFab.setAlpha(enabled?1f:0.55f);
-        primaryFab.setContentDescription(label);primaryFab.setTooltipText(label);
-        primaryFab.setVisibility(editingIme||(logs&&tabletSupportVisible())?View.GONE:View.VISIBLE);
+        fab.setImageResource(icon);fab.setImageTintList(ColorStateList.valueOf(ink));fab.setBackgroundTintList(ColorStateList.valueOf(bg));
+    }
+    private void resetFab(FloatingActionButton fab,boolean visible){
+        fab.animate().cancel();fab.setScaleX(1);fab.setScaleY(1);
+        fab.setAlpha(fab.isEnabled()?1f:.55f);fab.setVisibility(visible?View.VISIBLE:View.GONE);fab.setClickable(visible);
+    }
+    private void syncPrimaryFab(){
+        if(miningActionFab==null||logActionFab==null)return;
+        boolean logs=pageId==3,stopping=!running&&engineBusy.get();
+        boolean enabled=running||(!stopping&&!importBusy.get()&&!bridgeUnsafe&&(bridge==null||!bridge.busy()||bridgeTask!=null));
+        String label=running?"停止挖矿":stopping?"停止中…":importBusy.get()?(deletingPayloads?"删除中…":"导入中…"):"开始挖矿";
+        miningActionFab.setEnabled(enabled);miningActionFab.setContentDescription(label);miningActionFab.setTooltipText(label);
+        updateFabIcon(miningActionFab,running||stopping?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining,true);
+        String logLabel=copyOverlay==null?"复制与导出":"关闭复制菜单";
+        logActionFab.setContentDescription(logLabel);logActionFab.setTooltipText(logLabel);
+        updateFabIcon(logActionFab,copyOverlay==null?R.drawable.ic_copy_menu:R.drawable.ic_close_menu,false);
+        FloatingActionButton target=logs?logActionFab:miningActionFab,old=primaryFab;
+        boolean visible=!editingIme&&!(logs&&tabletSupportVisible());
+        if(!visible){
+            ++fabSwitchEpoch;fabSwitching=false;primaryFab=target;resetFab(miningActionFab,false);resetFab(logActionFab,false);return;
+        }
+        if(old==target){
+            if(!fabSwitching){resetFab(target,true);resetFab(logs?miningActionFab:logActionFab,false);}return;
+        }
+        final int epoch=++fabSwitchEpoch;fabSwitching=false;primaryFab=target;
+        target.animate().cancel();
+        if(old==null||!old.isShown()||!motionEnabled()){if(old!=null)resetFab(old,false);resetFab(target,true);return;}
+        fabSwitching=true;old.animate().cancel();old.setClickable(false);target.setClickable(false);target.setVisibility(View.GONE);
+        old.animate().scaleX(0).scaleY(0).alpha(0).setDuration(100).setInterpolator(MOTION_EXIT).withEndAction(()->{
+            if(epoch!=fabSwitchEpoch)return;resetFab(old,false);
+            target.setScaleX(0);target.setScaleY(0);target.setAlpha(0);target.setVisibility(View.VISIBLE);
+            target.animate().scaleX(1).scaleY(1).alpha(target.isEnabled()?1f:.55f).setDuration(200).setInterpolator(MOTION_ENTER).withEndAction(()->{
+                if(epoch==fabSwitchEpoch){fabSwitching=false;target.setClickable(true);target.setAlpha(target.isEnabled()?1f:.55f);}
+            }).start();
+        }).start();
     }
     private void onPrimaryFabClick(){
-        if(pageId==3){if(copyOverlay!=null)closeCopyMenu();else openCopyMenu();return;}
+        if(fabSwitching)return;
+        if(pageId==3){if(copyOverlay!=null)animateCloseCopyMenu(null);else openCopyMenu();return;}
         if(running){halt("手动停止");return;}
         begin();
         if(pageId==2&&!running&&!engineBusy.get()){
@@ -910,19 +988,24 @@ public class MainActivity extends AppCompatActivity {
         });
         pool.setText(getPreferences(0).getString("pool",""));
         wallet.setText(getPreferences(0).getString("wallet",""));
+        android.text.TextWatcher autoSave=new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int start,int count,int after){}
+            public void onTextChanged(CharSequence t,int start,int before,int count){getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();}
+            public void afterTextChanged(android.text.Editable e){}
+        };pool.addTextChangedListener(autoSave);wallet.addTextChangedListener(autoSave);
         LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
         LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
         TextView selectedLabel=muted("当前载荷",12);selectedLabel.setTextColor(0xffa9e9d8);add(payloadInfo,selectedLabel,0);payloadLabel=text("未选择载荷",15);add(payloadInfo,payloadLabel,6);
         LinearLayout payloadActions=new LinearLayout(this);payloadActions.setOrientation(LinearLayout.HORIZONTAL);add(payloadCard,payloadActions,8);
         importPayload=action("导入 AMP",true);payloadActions.addView(importPayload,new LinearLayout.LayoutParams(0,-2,1));
-        selectPayload=action("管理载荷",true);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
+        selectPayload=action("管理载荷",true);selectPayload.setTextColor(0xffdce6f1);LinearLayout.LayoutParams manageP=new LinearLayout.LayoutParams(0,-2,1);manageP.setMarginStart(dp(8));payloadActions.addView(selectPayload,manageP);
         LinearLayout runCard=card(settingsRight,16);add(runCard,heading("运行设置"),0);
         importPayload.setOnClickListener(v->{
             if(managementBlocked())return;
             new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("仅导入可信载荷")
               .setMessage("载荷包含原生可执行代码，当前开发版只校验文件 SHA-256，不验证发布者签名。请仅使用你信任的 GitHub 构建。")
               .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,w)->{
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,IMPORT_PAYLOAD_REQUEST);
+                openAmpPicker();
               }).show();
         });
         selectPayload.setOnClickListener(v->choosePayload());
@@ -965,7 +1048,6 @@ public class MainActivity extends AppCompatActivity {
                     enableLab();
                 }).show();
         });
-        MaterialButton save=action("保存配置",false);LinearLayout.LayoutParams saveP=new LinearLayout.LayoutParams(-2,-2);saveP.gravity=Gravity.END;saveP.topMargin=dp(16);form.addView(save,saveP);save.setOnClickListener(v->{getPreferences(0).edit().putString("pool",pool.getText().toString()).putString("wallet",wallet.getText().toString()).apply();hideEditorKeyboard();root.requestFocus();Toast.makeText(this,"配置已保存",Toast.LENGTH_SHORT).show();lastOverviewUi=0;refreshOverview();});
         try{String old=getPreferences(0).getString("payload","");for(PayloadStore.Payload item:PayloadStore.list(this))if(item.dir.getName().equals(old)){chosen=item;break;}}catch(Exception ignored){}
         showPayload();
 
@@ -1033,7 +1115,7 @@ public class MainActivity extends AppCompatActivity {
         selectLogMode(0);
         // Enable the back callback only while the modal menu is displayed.
         copyBack=new androidx.activity.OnBackPressedCallback(false){
-            @Override public void handleOnBackPressed(){closeCopyMenu();}
+            @Override public void handleOnBackPressed(){animateCloseCopyMenu(null);}
         };
         getOnBackPressedDispatcher().addCallback(this,copyBack);
         navigation=new BottomNavigationView(this);
@@ -1063,13 +1145,25 @@ public class MainActivity extends AppCompatActivity {
         floatingP.bottomMargin=dp(FLOAT_NAV_BOTTOM);
         floatingNavHost.setElevation(dp(8));
         root.addView(floatingNavHost,floatingP);
-        primaryFab=newActionFab(R.drawable.ic_pickaxe_mining,"开始挖矿");
-        root.addView(primaryFab,actionFabParams());primaryFab.setOnClickListener(v->onPrimaryFabClick());syncPrimaryFab();
+        miningActionFab=newActionFab(R.drawable.ic_pickaxe_mining,"开始挖矿");
+        logActionFab=newActionFab(R.drawable.ic_copy_menu,"复制与导出");
+        for(FloatingActionButton fab:new FloatingActionButton[]{miningActionFab,logActionFab}){
+            root.addView(fab,actionFabParams());fab.setVisibility(View.GONE);fab.setOnClickListener(v->onPrimaryFabClick());
+        }
+        syncPrimaryFab();
         config.setVisibility(View.GONE);logFrame.setVisibility(View.GONE);
         com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener listener=item->{
-            int id=item.getItemId();pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
+            int id=item.getItemId();if(id==pageId)return true;
+            if(payloadManager!=null)return false;
+            closeCopyMenu();
+            if(motionEnabled()){
+                com.google.android.material.transition.platform.MaterialFadeThrough fade=new com.google.android.material.transition.platform.MaterialFadeThrough();
+                fade.addTarget(homeFrame);fade.addTarget(config);fade.addTarget(logFrame);fade.setDuration(300);
+                android.transition.TransitionManager.beginDelayedTransition(frame,fade);
+            }
+            pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
-            homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);closeCopyMenu();logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);syncPrimaryFab();
+            homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);syncPrimaryFab();
             if(id==3){
                 // Show cached text immediately; do not rebuild the log in navigation callback.
                 logFrame.post(()->{if(pageId==3&&!isDestroyed()){refreshLogSupport();refreshOverview();refreshLog(false);}});
@@ -1470,185 +1564,235 @@ public class MainActivity extends AppCompatActivity {
         }
         return false;
     }
-    private void choosePayload(){
-        if(!managementBlocked())new PayloadManager().show();
+    private void openAmpPicker(){
+        // Prefer the Android DocumentsUI packages. Direct launch avoids
+        // Android 11+ package-visibility false negatives from resolveActivity.
+        Intent base=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        for(String pkg:new String[]{"com.google.android.documentsui","com.android.documentsui"}){
+            try{startActivityForResult(new Intent(base).setPackage(pkg),IMPORT_PAYLOAD_REQUEST);return;}
+            catch(android.content.ActivityNotFoundException|SecurityException ignored){}
+        }
+        try{startActivityForResult(base,IMPORT_PAYLOAD_REQUEST);return;}
+        catch(android.content.ActivityNotFoundException|SecurityException ignored){}
+        try{startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT_PAYLOAD_REQUEST);}
+        catch(android.content.ActivityNotFoundException|SecurityException ex){Toast.makeText(this,"没有可用的系统文件选择器",Toast.LENGTH_LONG).show();}
     }
-    // A full-screen Material page rather than a nested AlertDialog list. Checkboxes
-    // represent deletion selection; tapping a valid row selects the active payload.
+    private void choosePayload(){
+        if(payloadManager!=null||managementBlocked())return;
+        hideEditorKeyboard();insetRoot.requestFocus();
+        payloadManager=new PayloadManager();payloadManager.show();
+    }
     private final class PayloadManager {
-        private final androidx.appcompat.app.AppCompatDialog dialog=
-            new androidx.appcompat.app.AppCompatDialog(MainActivity.this,R.style.Theme_CPPminer);
         private final ArrayList<PayloadRow> all=new ArrayList<>(),visible=new ArrayList<>();
         private final java.util.HashSet<String> checked=new java.util.HashSet<>();
-        private LinearLayout screen;
+        private final java.util.IdentityHashMap<View,Integer> accessibility=new java.util.IdentityHashMap<>();
+        private FrameLayout overlay;
+        private LinearLayout screen,normalFooter,multiFooter;
         private ListView list;
         private TextInputEditText search;
-        private TextView summary,empty;
-        private MaterialButton selectAll,deleteSelected,deleteAll,cleanup,close;
+        private TextInputLayout searchBox;
+        private TextView title,current,empty;
+        private MaterialButton selectAll,deleteSelected;
+        private ImageButton close,searchToggle;
         private BaseAdapter adapter;
-        private boolean busy=false;
+        private androidx.activity.OnBackPressedCallback back;
+        private boolean busy=false,transitioning=false,closing=false;
         private class PayloadRow {
             final File dir;final PayloadStore.Payload payload;final String title,sub,query;
             PayloadRow(File f){
                 dir=f;PayloadStore.Payload p=null;
                 try{if(!java.nio.file.Files.isSymbolicLink(f.toPath()))p=new PayloadStore.Payload(f);}catch(Exception ignored){}
-                payload=p;
-                title=p==null?"损坏或不完整的载荷":p.version;
+                payload=p;title=p==null?"损坏或不完整的载荷":p.version;
                 String arch=p==null?"":p.m.optString("dsp_arch","");
-                sub=p==null?f.getName():p.coin+" · "+p.backend+(arch.isEmpty()?"":" · "+arch)+" · "+p.id+
-                    (p.compatibility()==null?"":" · 不兼容");
-                query=(title+" "+sub+" "+f.getName()).toLowerCase(Locale.ROOT);
+                sub=p==null?f.getName():p.coin+" · "+p.backend+(arch.isEmpty()?"":" · "+arch)+(p.compatibility()==null?"":" · 不兼容");
+                query=(title+" "+sub+" "+f.getName()+" "+(p==null?"":p.id+" "+p.source)).toLowerCase(Locale.ROOT);
             }
         }
+        private boolean duplicate(PayloadRow row){
+            if(row.payload==null)return false;
+            for(PayloadRow r:all)if(r!=row&&r.payload!=null&&r.title.equals(row.title)&&r.sub.equals(row.sub))return true;
+            return false;
+        }
+        private String build(PayloadRow row){String src=row.payload.source;return src.substring(0,Math.min(12,src.length()));}
+        private ImageButton iconButton(int icon,String label){
+            ImageButton b=new androidx.appcompat.widget.AppCompatImageButton(MainActivity.this);
+            b.setImageResource(icon);b.setImageTintList(ColorStateList.valueOf(0xffaab8ca));b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x26ffffff),null,panel(0xffffffff,24)));
+            b.setContentDescription(label);b.setTooltipText(label);return b;
+        }
         void show(){
-            screen=vertical(0);screen.setBackgroundColor(0xff10151d);
-            screen.setFocusableInTouchMode(true);
-            LinearLayout top=horizontal();top.setPadding(dp(16),dp(8),dp(16),dp(8));
-            TextView title=text("载荷管理",24);title.setTypeface(UI_BOLD);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-            close=action("关闭",true);trailing(top,close,8);close.setOnClickListener(v->dialog.dismiss());add(screen,top,0);
-            LinearLayout controls=vertical(16);add(screen,controls,0);
-            TextInputLayout searchBox=new TextInputLayout(MainActivity.this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
-            searchBox.setHint("搜索版本 / 算法 / 架构");searchBox.setBoxCornerRadii(dp(16),dp(16),dp(16),dp(16));
-            search=new TextInputEditText(searchBox.getContext());search.setSingleLine(true);search.setTextSize(15);searchBox.addView(search);add(controls,searchBox,0);
-            summary=muted("",13);add(controls,summary,12);
-            LinearLayout choose=horizontal();add(controls,choose,4);
-            selectAll=action("全选当前列表",true);selectAll.setMinimumWidth(0);selectAll.setMinWidth(0);choose.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
-            cleanup=action("清理残留",true);trailing(choose,cleanup,8);
-            FrameLayout area=new FrameLayout(MainActivity.this);screen.addView(area,new LinearLayout.LayoutParams(-1,0,1));
-            list=new ListView(MainActivity.this);list.setDivider(null);list.setDividerHeight(0);list.setPadding(dp(16),0,dp(16),dp(8));list.setClipToPadding(false);
-            area.addView(list,new FrameLayout.LayoutParams(-1,-1));
-            empty=muted("暂无已安装载荷",16);empty.setGravity(Gravity.CENTER);area.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);
+            // This is a modal overlay in the Activity, so the original button
+            // and popup share one scene root for MaterialContainerTransform.
+            overlay=new FrameLayout(MainActivity.this){
+                @Override protected void onMeasure(int w,int h){
+                    int width=android.view.View.MeasureSpec.getSize(w),height=android.view.View.MeasureSpec.getSize(h);
+                    if(screen!=null){
+                        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)screen.getLayoutParams();
+                        int safe=Math.max(0,height-systemTop-bottomSystemClearance());
+                        p.width=Math.max(1,Math.min(dp(560),width-dp(36)));
+                        p.height=Math.max(1,Math.min(dp(640),Math.round(safe*.78f)));
+                        p.topMargin=systemTop;p.bottomMargin=bottomSystemClearance();
+                    }
+                    super.onMeasure(w,h);
+                }
+            };
+            overlay.setElevation(dp(32));overlay.setClickable(true);overlay.setOnClickListener(x->backAction());
+            screen=vertical(12);screen.setBackground(panel(0xff202b36,28));screen.setClipToOutline(true);screen.setClickable(true);screen.setFocusableInTouchMode(true);
+            screen.setAlpha(0);overlay.addView(screen,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+            LinearLayout top=horizontal();top.setPadding(dp(8),dp(4),0,dp(4));add(screen,top,0);
+            title=text("算法载荷",22);title.setTypeface(Typeface.create(UI_FONT,500,false));title.setTextColor(0xffe2eaf4);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            searchToggle=iconButton(R.drawable.ic_search_log,"搜索载荷");top.addView(searchToggle,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            close=iconButton(R.drawable.ic_close_menu,"关闭");top.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));close.setOnClickListener(x->backAction());
+            searchBox=new TextInputLayout(MainActivity.this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
+            searchBox.setHint("搜索载荷");searchBox.setBoxCornerRadii(dp(16),dp(16),dp(16),dp(16));
+            search=new TextInputEditText(searchBox.getContext());search.setSingleLine(true);search.setTextSize(14);search.setTextColor(0xffe2eaf4);searchBox.addView(search);add(screen,searchBox,0);searchBox.setVisibility(View.GONE);
+            searchToggle.setOnClickListener(x->{if(busy||transitioning)return;if(searchBox.getVisibility()==View.VISIBLE){hideEditorKeyboard();search.setText("");searchBox.setVisibility(View.GONE);screen.requestFocus();}else{searchBox.setVisibility(View.VISIBLE);search.requestFocus();InputMethodManager imm=getSystemService(InputMethodManager.class);if(imm!=null)imm.showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);}});
+            FrameLayout area=new FrameLayout(MainActivity.this);area.setBackground(panel(0xff18232e,16));area.setClipToOutline(true);screen.addView(area,new LinearLayout.LayoutParams(-1,0,1));
+            list=new ListView(MainActivity.this);list.setDivider(new android.graphics.drawable.ColorDrawable(0xff30404e));list.setDividerHeight(dp(1));list.setSelector(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            area.addView(list,new FrameLayout.LayoutParams(-1,-1));empty=muted("暂无已安装载荷",14);empty.setGravity(Gravity.CENTER);area.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);
             adapter=new BaseAdapter(){
                 @Override public int getCount(){return visible.size();}
                 @Override public Object getItem(int i){return visible.get(i);}
                 @Override public long getItemId(int i){return i;}
                 @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
-                    PayloadRow row=visible.get(i);
-                    boolean active=chosen!=null&&chosen.dir.getName().equals(row.dir.getName());
-                    LinearLayout outer=vertical(0);outer.setPadding(0,0,0,dp(6));
-                    MaterialCardView card=new MaterialCardView(MainActivity.this);card.setRadius(dp(16));card.setCardElevation(0);
-                    card.setCardBackgroundColor(active?0xff253b40:0xff1a2330);
-                    card.setStrokeWidth(dp(1));card.setStrokeColor(active?0xff96e1ce:0xff2b3948);
-                    outer.addView(card,new LinearLayout.LayoutParams(-1,-2));
-                    LinearLayout inner=horizontal();inner.setPadding(dp(6),dp(8),dp(12),dp(8));inner.setMinimumHeight(dp(72));card.addView(inner);
-                    com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
-                    check.setMinimumWidth(dp(48));check.setMinimumHeight(dp(48));check.setContentDescription("选中删除 "+row.title+" "+row.sub);
-                    check.setChecked(checked.contains(row.dir.getName()));check.setEnabled(!busy);
-                    inner.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
-                    LinearLayout label=vertical(0);label.setPadding(dp(4),0,dp(4),0);inner.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-                    TextView name=text(row.title,17);name.setTypeface(UI_BOLD);add(label,name,0);
-                    TextView subtitle=muted(row.sub,12);subtitle.setMaxLines(3);subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);add(label,subtitle,3);
-                    if(row.payload!=null){String src=row.payload.source;add(label,muted("构建 "+src.substring(0,Math.min(12,src.length())),11),3);}
-                    MaterialButton use=action(active?"已选":"使用",!active);use.setTextSize(12);use.setMinWidth(0);use.setMinimumWidth(0);use.setPaddingRelative(dp(10),0,dp(10),0);
-                    use.setEnabled(!busy&&!active&&row.payload!=null&&row.payload.compatibility()==null);trailing(inner,use,6);
-                    check.setOnCheckedChangeListener((v,on)->{if(on)checked.add(row.dir.getName());else checked.remove(row.dir.getName());updateActions();});
-                    use.setOnClickListener(v->{
-                        if(busy||managementBlocked())return;
-                        if(!row.dir.isDirectory()){reload();return;}
-                        chosen=row.payload;showPayload();adapter.notifyDataSetChanged();
+                    PayloadRow row=visible.get(i);String key=row.dir.getName();
+                    boolean active=chosen!=null&&chosen.dir.getName().equals(key),selected=checked.contains(key);
+                    LinearLayout inner=horizontal();inner.setMinimumHeight(dp(64));inner.setPadding(dp(14),dp(6),dp(4),dp(6));
+                    inner.setBackgroundColor((checked.isEmpty()?active:selected)?0xff284b46:0xff18232e);
+                    LinearLayout label=vertical(0);inner.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView name=text(row.title,16);name.setTypeface(Typeface.create(UI_FONT,500,false));name.setTextColor((checked.isEmpty()?active:selected)?0xffb4f0df:0xffe2eaf4);add(label,name,0);
+                    TextView sub=muted(row.sub+(duplicate(row)?" · "+build(row):""),12);sub.setMaxLines(2);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);add(label,sub,3);
+                    label.setMinimumHeight(dp(48));label.setGravity(Gravity.CENTER_VERTICAL);
+                    label.setOnClickListener(x->{
+                        if(busy||transitioning)return;
+                        if(!checked.isEmpty()){toggle(key);return;}
+                        if(managementBlocked())return;
+                        if(row.payload==null||row.payload.compatibility()!=null||!row.dir.isDirectory()){Toast.makeText(MainActivity.this,"此载荷不可用",Toast.LENGTH_SHORT).show();return;}
+                        chosen=row.payload;showPayload();dismiss();
                     });
-                    return outer;
+                    com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
+                    check.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff96e1ce,0xff8497a8}));
+                    check.setChecked(selected);check.setContentDescription("勾选删除 "+row.title+(duplicate(row)?" "+build(row):""));check.setEnabled(!busy);
+                    inner.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
+                    check.setOnClickListener(x->{if(!busy&&!transitioning)toggle(key);else check.setChecked(selected);});
+                    return inner;
                 }
-            };
-            list.setAdapter(adapter);
-            LinearLayout footer=vertical(16);footer.setBackgroundColor(0xff151e29);
-            LinearLayout buttons=horizontal();add(footer,buttons,0);
-            deleteSelected=action("删除所选",true);deleteSelected.setMinWidth(0);deleteSelected.setMinimumWidth(0);
-            buttons.addView(deleteSelected,new LinearLayout.LayoutParams(0,-2,1));
-            deleteAll=action("全部删除",false);deleteAll.setMinWidth(0);deleteAll.setMinimumWidth(0);deleteAll.setBackgroundTintList(ColorStateList.valueOf(0xffffb4ab));deleteAll.setTextColor(0xff690005);
-            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMarginStart(dp(8));buttons.addView(deleteAll,p);
-            add(footer,muted("仅删除应用内载荷，不影响原始 AMP 或运行日志。",12),6);
-            add(screen,footer,0);
+            };list.setAdapter(adapter);
+            View line=new View(MainActivity.this);line.setBackgroundColor(0xff354653);LinearLayout.LayoutParams lineP=new LinearLayout.LayoutParams(-1,dp(1));lineP.topMargin=dp(10);screen.addView(line,lineP);
+            normalFooter=vertical(8);add(screen,normalFooter,0);add(normalFooter,muted("已选择的载荷",12),0);
+            current=text("未选择载荷",16);current.setTextColor(0xffb4f0df);add(normalFooter,current,4);
+            multiFooter=horizontal();multiFooter.setPadding(dp(4),dp(8),dp(4),0);add(screen,multiFooter,0);
+            selectAll=action("全选",true);selectAll.setCornerRadius(dp(24));multiFooter.addView(selectAll,new LinearLayout.LayoutParams(0,dp(48),1));
+            deleteSelected=action("删除",false);deleteSelected.setCornerRadius(dp(24));deleteSelected.setBackgroundTintList(ColorStateList.valueOf(0xffffb4ab));deleteSelected.setTextColor(0xff690005);
+            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,dp(48),1);bp.setMarginStart(dp(8));multiFooter.addView(deleteSelected,bp);
+            selectAll.setOnClickListener(x->{if(busy||transitioning)return;if(checked.size()==all.size())checked.clear();else for(PayloadRow r:all)checked.add(r.dir.getName());adapter.notifyDataSetChanged();updateActions();});
+            deleteSelected.setOnClickListener(x->confirm());
             search.addTextChangedListener(new android.text.TextWatcher(){
-                @Override public void beforeTextChanged(CharSequence t,int st,int count,int after){}
-                @Override public void onTextChanged(CharSequence t,int st,int before,int count){filter();}
-                @Override public void afterTextChanged(android.text.Editable e){}
+                public void beforeTextChanged(CharSequence t,int st,int count,int after){}
+                public void onTextChanged(CharSequence t,int st,int before,int count){filter();}
+                public void afterTextChanged(android.text.Editable e){}
             });
-            selectAll.setOnClickListener(v->{
-                boolean selected=!visible.isEmpty();for(PayloadRow r:visible)selected&=checked.contains(r.dir.getName());
-                for(PayloadRow r:visible){if(selected)checked.remove(r.dir.getName());else checked.add(r.dir.getName());}
-                adapter.notifyDataSetChanged();updateActions();
+            reload();
+            for(int i=0;i<insetRoot.getChildCount();i++){View child=insetRoot.getChildAt(i);accessibility.put(child,child.getImportantForAccessibility());child.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);}
+            insetRoot.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+            back=new androidx.activity.OnBackPressedCallback(true){@Override public void handleOnBackPressed(){backAction();}};getOnBackPressedDispatcher().addCallback(MainActivity.this,back);
+            transitioning=true;
+            overlay.post(()->{
+                if(payloadManager!=this||isDestroyed())return;
+                screen.requestFocus();for(int i=0;i<visible.size();i++)if(chosen!=null&&chosen.dir.equals(visible.get(i).dir)){list.setSelection(Math.max(0,i-1));break;}
+                transform(true);
             });
-            deleteSelected.setOnClickListener(v->confirm(false));
-            deleteAll.setOnClickListener(v->confirm(true));
-            cleanup.setOnClickListener(v->perform(new ArrayList<>(),true));
-            dialog.setContentView(screen);dialog.setCanceledOnTouchOutside(false);dialog.show();
-            android.view.Window window=dialog.getWindow();
-            if(window!=null){
-                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff10151d));
-                window.setLayout(-1,-1);window.setStatusBarColor(0xff10151d);window.setNavigationBarColor(0xff151e29);
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-                WindowCompat.setDecorFitsSystemWindows(window,false);
-                ViewCompat.setOnApplyWindowInsetsListener(screen,(v,insets)->{
-                    Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
-                    Insets ime=insets.getInsets(WindowInsetsCompat.Type.ime());
-                    v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));
-                    return WindowInsetsCompat.CONSUMED;
-                });
-                ViewCompat.requestApplyInsets(screen);
-            }
-            screen.requestFocus();reload();
         }
+        private void transform(boolean enter){
+            if(!motionEnabled()||!selectPayload.isShown()||screen.getWidth()==0||screen.getHeight()==0){finishTransform(enter);return;}
+            // Native Material shared-container transition. Capture the same
+            // target at both ends using explicitly supplied start/end views.
+            com.google.android.material.transition.platform.MaterialContainerTransform t=new com.google.android.material.transition.platform.MaterialContainerTransform();
+            t.setStartView(enter?selectPayload:screen);t.setEndView(enter?screen:selectPayload);t.addTarget(screen);
+            t.setStartShapeAppearanceModel(com.google.android.material.shape.ShapeAppearanceModel.builder().setAllCornerSizes(dp(enter?14:28)).build());
+            t.setEndShapeAppearanceModel(com.google.android.material.shape.ShapeAppearanceModel.builder().setAllCornerSizes(dp(enter?28:14)).build());
+            t.setStartContainerColor(enter?0xff1a2330:0xff202b36);t.setEndContainerColor(enter?0xff202b36:0xff1a2330);
+            t.setScrimColor(0x88000000);t.setFadeMode(com.google.android.material.transition.platform.MaterialContainerTransform.FADE_MODE_THROUGH);
+            t.setTransitionDirection(enter?com.google.android.material.transition.platform.MaterialContainerTransform.TRANSITION_DIRECTION_ENTER:com.google.android.material.transition.platform.MaterialContainerTransform.TRANSITION_DIRECTION_RETURN);
+            t.setDuration(enter?400:250);t.setInterpolator(MOTION_STANDARD);
+            t.addListener(new android.transition.Transition.TransitionListener(){
+                public void onTransitionStart(android.transition.Transition tr){}
+                public void onTransitionEnd(android.transition.Transition tr){finishTransform(enter);}
+                public void onTransitionCancel(android.transition.Transition tr){finishTransform(enter);}
+                public void onTransitionPause(android.transition.Transition tr){}
+                public void onTransitionResume(android.transition.Transition tr){}
+            });
+            overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            android.transition.TransitionManager.beginDelayedTransition(insetRoot,t);
+            screen.setAlpha(enter?1:0);selectPayload.setAlpha(enter?0:1);
+        }
+        private void finishTransform(boolean enter){
+            if(payloadManager!=this||!transitioning)return;
+            transitioning=false;
+            if(enter){screen.setAlpha(1);selectPayload.setAlpha(0);overlay.setBackgroundColor(0x88000000);updateActions();}
+            else{selectPayload.setAlpha(1);insetRoot.removeView(overlay);for(java.util.Map.Entry<View,Integer> e:accessibility.entrySet())e.getKey().setImportantForAccessibility(e.getValue());if(back!=null)back.remove();payloadManager=null;insetRoot.requestFocus();}
+        }
+        private void backAction(){
+            if(busy||transitioning)return;
+            if(!checked.isEmpty()){checked.clear();adapter.notifyDataSetChanged();updateActions();}else dismiss();
+        }
+        private void dismiss(){
+            if(busy||transitioning||closing)return;closing=true;transitioning=true;hideEditorKeyboard();transform(false);
+        }
+        private void toggle(String key){if(!checked.add(key))checked.remove(key);adapter.notifyDataSetChanged();updateActions();}
         private void reload(){
             all.clear();java.util.HashSet<String> existing=new java.util.HashSet<>();
             for(File f:PayloadStore.installedDirs(MainActivity.this)){all.add(new PayloadRow(f));existing.add(f.getName());}
             all.sort((a,b)->{
                 if(a.payload==null||b.payload==null){if(a.payload!=b.payload)return a.payload==null?1:-1;return NaturalOrder.compare(a.dir.getName(),b.dir.getName());}
-                int group=NaturalOrder.compare(a.payload.id,b.payload.id);
-                if(group!=0)return group;
-                int version=NaturalOrder.compare(a.payload.version,b.payload.version);
-                return version!=0?version:NaturalOrder.compare(a.dir.getName(),b.dir.getName());
+                int group=NaturalOrder.compare(a.payload.id,b.payload.id);if(group!=0)return group;
+                int version=NaturalOrder.compare(a.payload.version,b.payload.version);return version!=0?version:NaturalOrder.compare(a.dir.getName(),b.dir.getName());
             });
             checked.retainAll(existing);filter();
         }
         private void filter(){
             String q=search.getText()==null?"":search.getText().toString().trim().toLowerCase(Locale.ROOT);
             visible.clear();for(PayloadRow r:all)if(r.query.contains(q))visible.add(r);
-            empty.setText(all.isEmpty()?"暂无已安装载荷":"没有匹配的载荷");
-            adapter.notifyDataSetChanged();updateActions();
+            empty.setText(all.isEmpty()?"暂无已安装载荷":"没有匹配的载荷");adapter.notifyDataSetChanged();updateActions();
         }
         private void updateActions(){
-            summary.setText(busy?"正在清理载荷，请勿关闭…":"共 "+all.size()+" 个 · 显示 "+visible.size()+" 个 · 已勾选 "+checked.size()+" 个");
-            boolean every=!visible.isEmpty();for(PayloadRow r:visible)every&=checked.contains(r.dir.getName());
-            selectAll.setText(every?"取消当前全选":"全选当前列表");
-            selectAll.setEnabled(!busy&&!visible.isEmpty());deleteSelected.setEnabled(!busy&&!checked.isEmpty());deleteAll.setEnabled(!busy&&!all.isEmpty());cleanup.setEnabled(!busy);close.setEnabled(!busy);search.setEnabled(!busy);
-            dialog.setCancelable(!busy);
+            boolean multi=!checked.isEmpty();
+            title.setText(busy?"正在删除…":multi?"已选择 "+checked.size()+" 项":"算法载荷");
+            normalFooter.setVisibility(multi?View.GONE:View.VISIBLE);multiFooter.setVisibility(multi?View.VISIBLE:View.GONE);
+            String value=chosen==null?"未选择载荷":chosen.version;
+            if(chosen!=null)for(PayloadRow r:all)if(r.dir.equals(chosen.dir)&&duplicate(r)){value+=" · "+build(r);break;}
+            current.setText(value);
+            selectAll.setText(checked.size()==all.size()?"取消全选":"全选");deleteSelected.setText("删除 ("+checked.size()+")");
+            selectAll.setEnabled(!busy);deleteSelected.setEnabled(!busy&&multi);close.setEnabled(!busy);searchToggle.setEnabled(!busy);search.setEnabled(!busy);
+            close.setImageResource(multi?R.drawable.ic_close_menu:R.drawable.ic_close_menu);close.setContentDescription(multi?"退出多选":"关闭");
         }
-        private void confirm(boolean everything){
-            if(busy||managementBlocked())return;
-            ArrayList<File> targets=new ArrayList<>();
-            // Snapshot ALL entries, not just the current filter.
-            if(everything)targets.addAll(PayloadStore.installedDirs(MainActivity.this));
-            else for(PayloadRow r:all)if(checked.contains(r.dir.getName()))targets.add(r.dir);
-            if(targets.isEmpty()){reload();return;}
+        private void confirm(){
+            if(busy||transitioning||managementBlocked())return;
+            ArrayList<File> targets=new ArrayList<>();for(PayloadRow r:all)if(checked.contains(r.dir.getName()))targets.add(r.dir);
+            if(targets.isEmpty())return;
             new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
-                .setTitle(everything?"删除全部载荷？":"删除选中的载荷？")
-                .setMessage("将删除 "+targets.size()+" 个已安装载荷"+(everything?"（包括搜索隐藏的项目）":"")+"。原始 AMP 和运行日志不受影响。")
-                .setNegativeButton("取消",null).setPositiveButton("删除",(x,y)->perform(targets,everything)).show();
+                .setTitle("删除载荷？").setMessage("将删除 "+targets.size()+" 个已安装载荷"+(targets.size()==all.size()?"（全部）":"")+"。原始 AMP 和运行日志不受影响。")
+                .setNegativeButton("取消",null).setPositiveButton("删除",(x,y)->perform(targets)).show();
         }
-        private void perform(ArrayList<File> targets,boolean clean){
-            if(busy||managementBlocked()||!importBusy.compareAndSet(false,true))return;
+        private void perform(ArrayList<File> targets){
+            if(busy||transitioning||managementBlocked()||!importBusy.compareAndSet(false,true))return;
             busy=true;deletingPayloads=true;importPayload.setEnabled(false);selectPayload.setEnabled(false);syncFab();updateActions();adapter.notifyDataSetChanged();
             new Thread(()->{
                 ArrayList<String> failures=new ArrayList<>();int removed=0;
                 for(File f:targets){
                     try{PayloadStore.deleteInstalled(MainActivity.this,f);removed++;}
-                    catch(Exception ex){
-                        if(!f.exists()&&!java.nio.file.Files.isSymbolicLink(f.toPath()))removed++;
-                        failures.add(f.getName()+"： "+ex.getMessage());
-                    }
+                    catch(Exception ex){if(!f.exists()&&!java.nio.file.Files.isSymbolicLink(f.toPath()))removed++;failures.add(f.getName()+"： "+ex.getMessage());}
                 }
-                if(clean)try{PayloadStore.cleanTrash(MainActivity.this);}catch(Exception ex){failures.add("残留清理："+ex.getMessage());}
+                try{PayloadStore.cleanTrash(MainActivity.this);}catch(Exception ex){failures.add("残留清理："+ex.getMessage());}
                 final int count=removed;
                 ui.post(()->{
                     if(chosen!=null&&!chosen.dir.isDirectory())chosen=null;
                     deletingPayloads=false;importBusy.set(false);busy=false;
                     if(isDestroyed())return;
                     showPayload();importPayload.setEnabled(!running&&!engineBusy.get());selectPayload.setEnabled(!running&&!engineBusy.get());syncFab();
-                    if(dialog.isShowing()){checked.clear();reload();}
-                    if(failures.isEmpty())Toast.makeText(MainActivity.this,targets.isEmpty()?"残留清理完成":"已删除 "+count+" 个载荷",Toast.LENGTH_SHORT).show();
-                    else new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this).setTitle("已移除 "+count+" / "+targets.size()+" 个载荷")
-                        .setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("关闭",null).show();
+                    if(payloadManager==this){checked.clear();reload();}
+                    if(failures.isEmpty())Toast.makeText(MainActivity.this,"已删除 "+count+" 个载荷",Toast.LENGTH_SHORT).show();
+                    else new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this).setTitle("已移除 "+count+" / "+targets.size()+" 个载荷").setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("关闭",null).show();
                 });
             },"payload-delete").start();
         }
@@ -1728,7 +1872,7 @@ public class MainActivity extends AppCompatActivity {
         if(!p.walletPattern.isEmpty()&&!address.matches(p.walletPattern)){wallet.setError("钱包地址与载荷要求不匹配");return;}
         try(ServerSocket sock=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=sock.getLocalPort();}
         catch(IOException e){state.setText("统计端口分配失败");return;}
-        getPreferences(0).edit().putString("pool",endpoint).putString("wallet",address).apply();
+        // Editors persist their exact input as it changes; normalization is runtime-only.
         nativeRateExpected=false;lastRateReceived=0;rateEpoch=-1;rateSeq=0;nativeRateSpan=0;nativeRateGapMs=0;
         final File session;
         try{session=createLogSession();logSession=session;writeLogEvent(session,"[APP] Andromining 1.1-preview14 START payload="+p.title()+" source="+p.source);}

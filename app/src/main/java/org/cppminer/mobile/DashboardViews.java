@@ -45,7 +45,7 @@ final class DashboardViews {
             if(right<=left||bottom<=top)return;
             int ink=color(this,com.google.android.material.R.attr.colorOnSurface,0xffeeeeee),accent=color(this,androidx.appcompat.R.attr.colorPrimary,0xff79d5bf);
             p.setStyle(Paint.Style.FILL);p.setTypeface(chartFont);p.setColor(ink);p.setAlpha(180);p.setTextSize(dp(getContext(),11));
-            c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟")+(compact?"":nativeMode?" · RPC 实际采样":" · API统计窗口"),left,dp(getContext(),13),p);
+            c.drawText("最近 "+(windowSeconds==60?"60 秒":windowSeconds/60+" 分钟"),left,dp(getContext(),13),p);
             long now=frozenAt>0?frozenAt:android.os.SystemClock.elapsedRealtime();
             while(size>0&&times[(head-size+data.length)%data.length]<now-900000)size--;
             double max=0;int visible=0;
