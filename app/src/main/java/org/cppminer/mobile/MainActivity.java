@@ -86,6 +86,13 @@ public class MainActivity extends AppCompatActivity {
     private boolean searchChromeInitialized=false,searchChromeExpanded=false,searchChromeLogPage=false,searchChromeWide=false;
     private boolean tabletPaneAvailable=false,tabletPanePreferred=true,showInlineLogDiagnostics=false;
     private LinearLayout logSupportPane,logControlsHeader,logFilterRow,supportTemperatureRow;
+    private FrameLayout logSupportSlot;
+    private ScrollView logSupportScroll;
+    private int logSupportWidth=0;
+    private android.animation.ValueAnimator logPaneMotion;
+    private boolean logPaneAnimating=false;
+    private TextView supportMemory;
+    private com.google.android.material.progressindicator.LinearProgressIndicator supportMemoryBar;
     private View supportHvxTile,supportHmxTile,supportFallbackTile;
     private TextView supportFallback,supportFallbackLabel;
     private boolean tabletSingleLogBar=false;
@@ -515,16 +522,87 @@ public class MainActivity extends AppCompatActivity {
         tabletPaneToggle.setVisibility(wideNav&&tabletPaneAvailable&&(!integrated||logs)?View.VISIBLE:View.GONE);
         logControlsHeader.setVisibility(integrated?View.GONE:View.VISIBLE);
     }
-    private void applyTabletLogLayout(){
-        if(logSupportPane==null||tabletPaneToggle==null||logInlineTools==null)return;
+    private void applyTabletLogLayout(){applyTabletLogLayout(false);}
+    private void applyTabletLogLayout(boolean animated){
+        if(logSupportPane==null||logSupportSlot==null||tabletPaneToggle==null||logInlineTools==null)return;
         boolean show=tabletSupportVisible();
-        logSupportPane.setVisibility(show?View.VISIBLE:View.GONE);
         tabletPaneToggle.setIconResource(show?R.drawable.ic_panel_collapse:R.drawable.ic_panel_expand);
         tabletPaneToggle.setContentDescription(show?"隐藏会话面板，展开日志":"显示会话面板");
         tabletPaneToggle.setTooltipText(show?"隐藏面板":"显示面板");
         logInlineTools.setVisibility(showInlineLogDiagnostics&&!show&&!tabletSingleLogBar?View.VISIBLE:View.GONE);
         syncTabletLogChrome();
+
+        // The clipping slot changes width, not the pane's internal layout.
+        // Text/tiles keep their full measured width throughout the reveal.
+        FrameLayout.LayoutParams inner=(FrameLayout.LayoutParams)logSupportPane.getLayoutParams();
+        int fullWidth=logSupportWidth>0?logSupportWidth:dp(280);
+        if(inner.width!=fullWidth){inner.width=fullWidth;logSupportPane.setLayoutParams(inner);}
+        LinearLayout.LayoutParams slot=(LinearLayout.LayoutParams)logSupportSlot.getLayoutParams();
+        final int from=logSupportSlot.getVisibility()==View.VISIBLE?slot.width:0;
+        final int fromGap=logSupportSlot.getVisibility()==View.VISIBLE?slot.getMarginStart():0;
+        final float fromAlpha=logSupportSlot.getVisibility()==View.VISIBLE?logSupportPane.getAlpha():0f;
+        final int to=show?fullWidth:0,toGap=show?dp(12):0;
+        if(logPaneMotion!=null){android.animation.ValueAnimator old=logPaneMotion;logPaneMotion=null;old.cancel();}
+        logPaneAnimating=false;
         if(pageId==3&&show)refreshLogSupport();
+        if(!animated||pageId!=3||!motionEnabled()||!logSupportSlot.isLaidOut()&&from>0||from==to){
+            settleLogPane(show);return;
+        }
+        // Keep an anchor to the current visible log line when not following
+        // the tail. No new log parsing or sensor reads during the resize.
+        final android.text.Layout oldLayout=log.getLayout();
+        final int anchorOffset;
+        final int anchorDelta;
+        if(!followLog&&oldLayout!=null){
+            int y=Math.max(0,logScroll.getScrollY()-log.getTop()-log.getTotalPaddingTop());
+            int line=oldLayout.getLineForVertical(y);
+            anchorOffset=oldLayout.getLineStart(line);anchorDelta=y-oldLayout.getLineTop(line);
+        }else{anchorOffset=-1;anchorDelta=0;}
+        logPaneAnimating=true;
+        logSupportPane.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        logSupportPane.setVisibility(View.VISIBLE);logSupportPane.setAlpha(fromAlpha);
+        slot.width=from;slot.setMarginStart(fromGap);logSupportSlot.setLayoutParams(slot);logSupportSlot.setVisibility(View.VISIBLE);
+        syncNavigationInset();
+        android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(0f,1f);
+        logPaneMotion=animator;
+        animator.setDuration(show?320:260);
+        // Material standard spatial easing for a shared workspace resize.
+        animator.setInterpolator(MOTION_STANDARD);
+        animator.addUpdateListener(x->{
+            if(logPaneMotion!=animator)return;
+            float p=(Float)x.getAnimatedValue();
+            LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)logSupportSlot.getLayoutParams();
+            lp.width=Math.round(from+(to-from)*p);lp.setMarginStart(Math.round(fromGap+(toGap-fromGap)*p));
+            logSupportSlot.setLayoutParams(lp);
+            logSupportPane.setAlpha(fromAlpha+((show?1f:0f)-fromAlpha)*p);
+        });
+        animator.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator x){
+                if(logPaneMotion!=animator)return;
+                logPaneMotion=null;
+                settleLogPane(show);
+                if(pageId!=3||isDestroyed())return;
+                if(followLog&&!logFingerDown){scrollLatestAfterLayout();refreshLog(false);}
+                else if(anchorOffset>=0&&!logFingerDown){
+                    logScroll.post(()->{
+                        if(pageId!=3||logPaneAnimating||followLog||logFingerDown||log.getLayout()==null)return;
+                        android.text.Layout layout=log.getLayout();
+                        int line=layout.getLineForOffset(Math.min(anchorOffset,log.length()));
+                        logScroll.scrollTo(0,Math.max(0,log.getTop()+log.getTotalPaddingTop()+layout.getLineTop(line)+anchorDelta));
+                    });
+                }
+            }
+        });
+        animator.start();
+    }
+    private void settleLogPane(boolean show){
+        logPaneAnimating=false;
+        int width=logSupportWidth>0?logSupportWidth:dp(280);
+        LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)logSupportSlot.getLayoutParams();
+        p.width=show?width:0;p.setMarginStart(show?dp(12):0);logSupportSlot.setLayoutParams(p);
+        logSupportPane.setAlpha(1f);logSupportPane.setVisibility(show?View.VISIBLE:View.GONE);
+        logSupportPane.setImportantForAccessibility(show?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        logSupportSlot.setVisibility(show?View.VISIBLE:View.GONE);
         syncNavigationInset();
     }
     private void setSupportText(TextView view,CharSequence value){
@@ -563,6 +641,11 @@ public class MainActivity extends AppCompatActivity {
             ("charging".equals(sample.powerKind)?"充电":"discharging".equals(sample.powerKind)?"放电":"电池")+
             ("bm_ma_assumed".equals(sample.powerSource)?" · 估算未校准":" · 净功率估算");
         setSupportText(supportPowerNote,powerNote);
+        double memory=sample==null?Double.NaN:sample.memUse;
+        boolean memoryAvailable=Double.isFinite(memory)&&memory>=0&&memory<=100;
+        setSupportText(supportMemory,memoryAvailable?String.format(Locale.US,"%.1f %%",memory):"—");
+        supportMemoryBar.setVisibility(memoryAvailable?View.VISIBLE:View.INVISIBLE);
+        if(memoryAvailable)supportMemoryBar.setProgressCompat((int)Math.round(memory),false);
         long passes,summaries,issues;
         synchronized(logLock){passes=sessionPasses;summaries=sessionSummaries;issues=sessionIssues;}
         setSupportText(supportPass,Long.toString(passes));setSupportText(supportSummary,Long.toString(summaries));setSupportText(supportIssues,Long.toString(issues));
@@ -578,23 +661,13 @@ public class MainActivity extends AppCompatActivity {
         return tile;
     }
     private TextView tileValue(LinearLayout tile){return (TextView)tile.getChildAt(1);}
-    private void supportAction(LinearLayout row,int icon,String label,boolean filled,Runnable task,int gap){
-        MaterialButton b=action("",!filled);
-        b.setMinWidth(0);b.setMinimumWidth(0);b.setPaddingRelative(0,0,0,0);b.setCornerRadius(dp(24));
-        b.setIconResource(icon);b.setIconSize(dp(24));b.setIconPadding(0);b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        b.setIconTint(ColorStateList.valueOf(filled?0xff00382e:0xffd5e0e8));
-        if(filled)b.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));
-        b.setContentDescription(label);b.setTooltipText(label);b.setOnClickListener(x->task.run());
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.setMarginStart(dp(gap));row.addView(b,lp);
-    }
     private LinearLayout createLogSupportPane(){
         LinearLayout pane=vertical(0);pane.setBackground(panel(0xff1a2330,16));pane.setClipToOutline(true);
-        // Title and action bar are outside the ScrollView: focus and auto-scroll
-        // of the controls can never push the session heading out of sight.
+        // Keep the title fixed; the monitoring body scrolls independently.
         LinearLayout titleArea=vertical(0);titleArea.setPadding(dp(16),dp(12),dp(16),dp(8));add(pane,titleArea,0);
         add(titleArea,heading("当前会话"),0);
         supportPayload=muted("未选择载荷",13);supportPayload.setMaxLines(3);supportPayload.setEllipsize(android.text.TextUtils.TruncateAt.END);add(titleArea,supportPayload,4);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);
+        ScrollView scroll=new ScrollView(this);logSupportScroll=scroll;scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);scroll.setClipToPadding(false);
         scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout content=vertical(0);content.setPadding(dp(16),0,dp(16),dp(8));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
@@ -616,13 +689,13 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout pass=supportTile(diagnostics,"通过",true,0),summary=supportTile(diagnostics,"摘要",true,6),issues=supportTile(diagnostics,"警告",true,6);
         supportPass=tileValue(pass);supportSummary=tileValue(summary);supportIssues=tileValue(issues);
         issues.setContentDescription("查看警告和错误");issues.setTooltipText("警告 / 错误");issues.setOnClickListener(x->showWarningLog());
-        LinearLayout footer=vertical(0);footer.setPadding(dp(16),dp(8),dp(16),dp(12));
-        View divider=new View(this);divider.setBackgroundColor(0xff354653);footer.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
-        LinearLayout actions=horizontal();add(footer,actions,8);
-        supportAction(actions,R.drawable.ic_copy_menu,"复制完整日志",true,this::copyFullLog,0);
-        supportAction(actions,R.drawable.ic_export_log,"导出 .log",false,this::exportLog,8);
-        supportAction(actions,R.drawable.ic_summary_copy,"复制摘要",false,this::copySummary,8);
-        add(pane,footer,0);
+        LinearLayout memoryRow=horizontal();add(content,memoryRow,8);
+        LinearLayout memoryTile=supportTile(memoryRow,"内存使用率",false,0);supportMemory=tileValue(memoryTile);
+        supportMemoryBar=new com.google.android.material.progressindicator.LinearProgressIndicator(this);
+        supportMemoryBar.setMax(100);supportMemoryBar.setIndicatorColor(0xff96e1ce);supportMemoryBar.setTrackColor(0xff405163);
+        supportMemoryBar.setTrackThickness(dp(4));supportMemoryBar.setTrackCornerRadius(dp(2));
+        supportMemoryBar.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams memoryP=new LinearLayout.LayoutParams(-1,dp(4));memoryP.topMargin=dp(8);memoryTile.addView(supportMemoryBar,memoryP);
         pane.setVisibility(View.GONE);return pane;
     }
     private int actionFabGravity(){return Gravity.BOTTOM|(wideNav?Gravity.RIGHT:Gravity.CENTER_HORIZONTAL);}
@@ -758,7 +831,7 @@ public class MainActivity extends AppCompatActivity {
         new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("警告 / 错误").setMessage(result.length()==0?"最近缓冲区暂无警告或错误":result.toString()).setPositiveButton("关闭",null).show();
     }
     private void openCopyMenu(){
-        if(copyOverlay!=null||fabSwitching||pageId!=3||tabletSupportVisible())return;
+        if(copyOverlay!=null||fabSwitching||pageId!=3)return;
         hideEditorKeyboard();
         FrameLayout overlay=new FrameLayout(this);
         View shade=new View(this);shade.setBackgroundColor(0x88000000);overlay.addView(shade,new FrameLayout.LayoutParams(-1,-1));shade.setOnClickListener(v->animateCloseCopyMenu(null));
@@ -822,7 +895,7 @@ public class MainActivity extends AppCompatActivity {
         return child.getBottom()-(logScroll.getScrollY()+logScroll.getHeight()-logScroll.getPaddingBottom())<=dp(3);
     }
     private void handleLogScroll(int y,int oldY){
-        if(logTailLayoutPending||!logScroll.isShown()||y==oldY)return;
+        if(logPaneAnimating||logTailLayoutPending||!logScroll.isShown()||y==oldY)return;
         if(logAtBottom()){
             boolean resumed=!followLog;followLog=true;
             if(resumed&&!logFingerDown)logScroll.post(()->refreshLog(false));
@@ -878,9 +951,9 @@ public class MainActivity extends AppCompatActivity {
         boolean menuExpanded=copyOverlay!=null&&!copyMenuClosing;
         String logLabel=menuExpanded?"关闭复制菜单":"复制与导出";
         logActionFab.setContentDescription(logLabel);logActionFab.setTooltipText(logLabel);
-        updateFabIcon(logActionFab,menuExpanded?R.drawable.ic_close_menu:R.drawable.ic_copy_menu,logs&&!tabletSupportVisible());
+        updateFabIcon(logActionFab,menuExpanded?R.drawable.ic_close_menu:R.drawable.ic_copy_menu,logs);
         FloatingActionButton target=logs?logActionFab:miningActionFab,old=primaryFab;
-        boolean visible=!editingIme&&!(logs&&tabletSupportVisible());
+        boolean visible=!editingIme;
         if(!visible){
             ++fabSwitchEpoch;fabSwitching=false;primaryFab=target;resetFab(miningActionFab,false);resetFab(logActionFab,false);return;
         }
@@ -956,10 +1029,11 @@ public class MainActivity extends AppCompatActivity {
             if(logPageContent.getPaddingBottom()!=bottom)logPageContent.setPadding(logPageContent.getPaddingLeft(),logPageContent.getPaddingTop(),logPageContent.getPaddingRight(),bottom);
         }
         positionActionFab();syncPrimaryFab();
+        if(logSupportScroll!=null){int clearance=wideNav&&!editingIme?dp(ACTION_SIZE+8):0;if(logSupportScroll.getPaddingBottom()!=clearance)logSupportScroll.setPadding(0,0,0,clearance);}
         if(logScroll!=null){
             // Only the copy FAB overlap needs scroll-end clearance now; the
             // navigation and system regions are outside the log card.
-            int bottom=editingIme||tabletSupportVisible()?0:wideNav?dp(ACTION_SIZE+8):sideBySide?0:Math.max(0,fabBottomMargin()+dp(ACTION_SIZE)-logPageBottom()-dp(6));
+            int bottom=editingIme?0:wideNav?(tabletSupportVisible()&&!logPaneAnimating?0:dp(ACTION_SIZE+8)):sideBySide?0:Math.max(0,fabBottomMargin()+dp(ACTION_SIZE)-logPageBottom()-dp(6));
             if(logScroll.getPaddingBottom()!=bottom){
                 logScroll.setPadding(logScroll.getPaddingLeft(),logScroll.getPaddingTop(),logScroll.getPaddingRight(),bottom);
                 if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
@@ -1201,7 +1275,20 @@ public class MainActivity extends AppCompatActivity {
         log=text("暂无运行日志",12);log.setTypeface(Typeface.MONOSPACE);log.setTextColor(0xffdce6f1);log.setTextIsSelectable(true);log.setLineSpacing(dp(2),1f);
         log.setPadding(dp(6),dp(6),dp(6),dp(6));logScroll.addView(log);
         logSupportPane=createLogSupportPane();
-        LinearLayout.LayoutParams supportP=new LinearLayout.LayoutParams(dp(280),-1);supportP.setMarginStart(dp(12));logBody.addView(logSupportPane,supportP);
+        logSupportWidth=dp(280);
+        logSupportSlot=new FrameLayout(this){
+            @Override protected void onMeasure(int w,int h){
+                // FrameLayout normally clamps a fixed-size child's width to
+                // its parent. Explicitly retain full pane width during reveal.
+                super.onMeasure(w,h);
+                if(logSupportPane.getVisibility()!=View.GONE)logSupportPane.measure(
+                    View.MeasureSpec.makeMeasureSpec(logSupportWidth,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(getMeasuredHeight(),View.MeasureSpec.EXACTLY));
+            }
+        };
+        logSupportSlot.setClipChildren(true);logSupportSlot.setClipToPadding(true);
+        logSupportSlot.addView(logSupportPane,new FrameLayout.LayoutParams(logSupportWidth,-1,Gravity.RIGHT|Gravity.TOP));
+        LinearLayout.LayoutParams supportP=new LinearLayout.LayoutParams(0,-1);logBody.addView(logSupportSlot,supportP);logSupportSlot.setVisibility(View.GONE);
         LinearLayout logTools=horizontal();logInlineTools=logTools;logTools.setPadding(dp(12),0,dp(12),0);
         logTools.setBackground(panel(0xff202d3b,12));
         logTools.setContentDescription("会话诊断");
@@ -1228,8 +1315,7 @@ public class MainActivity extends AppCompatActivity {
         tabletPaneToggle.setOnClickListener(x->{
             closeCopyMenu();tabletPanePreferred=!tabletPanePreferred;
             getPreferences(0).edit().putBoolean("tabletLogSupportPane",tabletPanePreferred).apply();
-            applyTabletLogLayout();
-            if(followLog&&logScroll.isShown())scrollLatestAfterLayout();
+            applyTabletLogLayout(true);
         });
         String[] modes={"精简","完整缓冲","摘要"};
         logModeGroup=segments();filterRow.addView(logModeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
@@ -1289,6 +1375,7 @@ public class MainActivity extends AppCompatActivity {
                 fade.addTarget(homeFrame);fade.addTarget(config);fade.addTarget(logFrame);fade.setDuration(300);
                 android.transition.TransitionManager.beginDelayedTransition(frame,fade);
             }
+            if(id!=3&&logPaneAnimating)applyTabletLogLayout(false);
             pageId=id;changePageHeading(id);hideEditorKeyboard();root.requestFocus();
             navigation.getMenu().findItem(id).setChecked(true);rail.getMenu().findItem(id).setChecked(true);
             homeFrame.setVisibility(id==1?View.VISIBLE:View.GONE);config.setVisibility(id==2?View.VISIBLE:View.GONE);logFrame.setVisibility(id==3?View.VISIBLE:View.GONE);syncPrimaryFab();
@@ -1326,7 +1413,7 @@ public class MainActivity extends AppCompatActivity {
             // Preserve at least 480dp for the primary reader; narrow tablet
             // windows fall back to full-width logs and the original copy FAB.
             tabletPaneAvailable=wideNav&&workspaceDp-pageContentPad*2-12-paneWidthDp>=480&&getResources().getConfiguration().fontScale<=1.40f;
-            if(supportP.width!=dp(paneWidthDp)){supportP.width=dp(paneWidthDp);logSupportPane.setLayoutParams(supportP);}
+            logSupportWidth=dp(paneWidthDp);
             showInlineLogDiagnostics=wideNav&&workspaceDp>=(tabletPaneAvailable?880:760)&&getResources().getConfiguration().fontScale<=1.30f;
             // One app-bar row on genuinely wide tablet workspaces. Keep the
             // previous two-row arrangement in split-screen and at large font scales.
@@ -1567,7 +1654,7 @@ public class MainActivity extends AppCompatActivity {
             Matcher m=benchRate.matcher(bench);
             if(m.find()){rate.setText(fmt(Double.parseDouble(m.group(1))*1e9));state.setText("正确性测试通过");details.setText(bench);}
         }
-        if(pageId!=3||!logScroll.isShown()||!followLog||logFingerDown||(!force&&logTailLayoutPending)||shownRevision==revision)return;
+        if(pageId!=3||logPaneAnimating||!logScroll.isShown()||!followLog||logFingerDown||(!force&&logTailLayoutPending)||shownRevision==revision)return;
         if(logRenderBusy){logRenderPending=true;return;}
         final int epoch=logRenderEpoch,mode=logMode;
         final String query=logQuery,previous=renderedRaw;
@@ -2492,6 +2579,7 @@ public class MainActivity extends AppCompatActivity {
         updateMiningScreen();super.onStop();
     }
     @Override protected void onDestroy(){
+        if(logPaneMotion!=null){android.animation.ValueAnimator old=logPaneMotion;logPaneMotion=null;old.cancel();}logPaneAnimating=false;
         monitorVisible=false;++monitorEpoch;ui.removeCallbacks(monitorTick);
         if(running&&runExtreme&&bridgeTask==null){running=false;++generation;++attemptId;ui.removeCallbacks(ticker);ui.removeCallbacks(logRefresh);}
         else if(running)halt("应用已关闭");
