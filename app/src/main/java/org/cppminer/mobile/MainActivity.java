@@ -72,9 +72,7 @@ public class MainActivity extends AppCompatActivity {
     private final ArrayList<View> copyMenuItems=new ArrayList<>();
     private PayloadManager payloadManager;
     private boolean anchoredConfirmOpen=false;
-    private MaterialButton exportAccountButton;
-    private android.animation.ValueAnimator exportFeedback;
-    private Runnable resetExportFeedback;
+    private ExportRippleButton exportAccountButton;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
     private androidx.activity.OnBackPressedCallback copyBack;
@@ -376,8 +374,11 @@ public class MainActivity extends AppCompatActivity {
     }
     private MaterialButton action(String label,boolean outlined) {
         MaterialButton b=new MaterialButton(this,null,outlined?com.google.android.material.R.attr.materialButtonOutlinedStyle:com.google.android.material.R.attr.materialButtonStyle);
+        styleAction(b,label,outlined);return b;
+    }
+    private void styleAction(MaterialButton b,String label,boolean outlined){
         b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setCornerRadius(dp(14));b.setInsetTop(0);b.setInsetBottom(0);b.setPaddingRelative(dp(14),0,dp(14),0);b.setTypeface(Typeface.create(UI_FONT,500,false));
-        if(outlined){b.setStrokeColor(ColorStateList.valueOf(0xff405163));b.setTextColor(0xffc8d5e1);}return b;
+        if(outlined){b.setStrokeColor(ColorStateList.valueOf(0xff405163));b.setTextColor(0xffc8d5e1);}
     }
     private EditText field(LinearLayout l,String label,int type) {
         TextInputLayout box=new TextInputLayout(this,null,com.google.android.material.R.attr.textInputOutlinedStyle);
@@ -622,7 +623,9 @@ public class MainActivity extends AppCompatActivity {
         private android.graphics.drawable.Drawable glyph,pickaxe;
         private android.animation.ValueAnimator glyphMotion;
         private int glyphId;
-        private float stopProgress=0f;
+        private float stopProgress=0f,closeProgress=0f;
+        private final android.graphics.Paint copyPaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path copyPath=new android.graphics.Path();
         private final android.graphics.Paint crossPaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.animation.ArgbEvaluator colorEvaluator=new android.animation.ArgbEvaluator();
         ContextActionFab(){super(MainActivity.this);}
@@ -632,11 +635,25 @@ public class MainActivity extends AppCompatActivity {
             return image;
         }
         private boolean isMiningGlyph(int res){return res==R.drawable.ic_pickaxe_mining||res==R.drawable.ic_stop_mining;}
+        private boolean isCopyGlyph(int res){return res==R.drawable.ic_copy_menu||res==R.drawable.ic_close_menu;}
         void showGlyph(int res,boolean animate){
             if(glyphId==res)return;
             int previousId=glyphId;glyphId=res;
             if(glyphMotion!=null){android.animation.ValueAnimator previous=glyphMotion;glyphMotion=null;previous.cancel();}
             boolean mining=isMiningGlyph(res),stop=res==R.drawable.ic_stop_mining;
+            if(isCopyGlyph(res)){
+                glyph=null;setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));
+                final float end=res==R.drawable.ic_close_menu?1f:0f;
+                if(animate&&isCopyGlyph(previousId)&&isShown()&&motionEnabled()&&Math.abs(closeProgress-end)>.001f){
+                    android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(closeProgress,end);
+                    glyphMotion=animator;animator.setDuration(Math.max(85L,Math.round(280f*Math.abs(end-closeProgress))));animator.setInterpolator(MOTION_STANDARD);
+                    animator.addUpdateListener(x->{if(glyphMotion==animator){closeProgress=(Float)x.getAnimatedValue();invalidate();}});
+                    animator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator x){
+                        if(glyphMotion==animator){glyphMotion=null;closeProgress=end;invalidate();}
+                    }});animator.start();
+                }else{closeProgress=end;invalidate();}
+                return;
+            }
             if(!mining){
                 glyph=loadGlyph(res,0xff00382e);setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));invalidate();return;
             }
@@ -653,6 +670,18 @@ public class MainActivity extends AppCompatActivity {
         }
         private void applyMiningColors(){
             setBackgroundTintList(ColorStateList.valueOf((Integer)colorEvaluator.evaluate(stopProgress,0xff96e1ce,0xffffb4ab)));invalidate();
+        }
+        private float between(float from,float to,float p){return from+(to-from)*p;}
+        private void drawCopyMorph(android.graphics.Canvas canvas){
+            float p=closeProgress,k=Math.max(0f,1f-p*1.6f);
+            copyPaint.setColor(0xff00382e);copyPaint.setStyle(android.graphics.Paint.Style.STROKE);copyPaint.setStrokeWidth(1.8f);copyPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);copyPaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            // Rear sheet retracts into the front sheet before the two bent
+            // contours unfold into the diagonals of a centered close glyph.
+            if(k>0f){int rear=canvas.save();canvas.translate(8f*(1f-k),8f*(1f-k));canvas.scale(k,k);copyPaint.setAlpha(Math.round(255*k));
+                copyPath.reset();copyPath.moveTo(15f,4f);copyPath.lineTo(5f,4f);copyPath.quadTo(4f,4f,4f,5f);copyPath.lineTo(4f,16f);canvas.drawPath(copyPath,copyPaint);canvas.restoreToCount(rear);}
+            copyPaint.setAlpha(255);int front=canvas.save();canvas.rotate((float)(-12*Math.sin(p*Math.PI)),12f,12f);
+            copyPath.reset();copyPath.moveTo(between(8f,6f,p),between(8f,6f,p));copyPath.lineTo(between(20f,12f,p),between(8f,12f,p));copyPath.lineTo(between(20f,18f,p),between(21f,18f,p));canvas.drawPath(copyPath,copyPaint);
+            copyPath.reset();copyPath.moveTo(between(8f,18f,p),between(8f,6f,p));copyPath.lineTo(between(8f,12f,p),between(21f,12f,p));copyPath.lineTo(between(20f,6f,p),between(21f,18f,p));canvas.drawPath(copyPath,copyPaint);canvas.restoreToCount(front);
         }
         @Override protected void onDraw(android.graphics.Canvas canvas){
             super.onDraw(canvas);
@@ -672,7 +701,8 @@ public class MainActivity extends AppCompatActivity {
                     canvas.drawLine(center-half,center-half,center+half,center+half,crossPaint);
                     canvas.drawLine(center+half,center-half,center-half,center+half,crossPaint);
                 }
-            }else if(glyph!=null){glyph.setBounds(0,0,24,24);glyph.draw(canvas);}
+            }else if(isCopyGlyph(glyphId)){drawCopyMorph(canvas);}
+            else if(glyph!=null){glyph.setBounds(0,0,24,24);glyph.draw(canvas);}
             canvas.restoreToCount(save);
         }
     }
@@ -735,7 +765,7 @@ public class MainActivity extends AppCompatActivity {
     private void animateCloseCopyMenu(Runnable after){
         if(copyOverlay==null||copyMenuClosing)return;
         if(!motionEnabled()){closeCopyMenu();if(after!=null)after.run();return;}
-        copyMenuClosing=true;View overlay=copyOverlay;
+        copyMenuClosing=true;View overlay=copyOverlay;syncPrimaryFab();
         View shade=((FrameLayout)overlay).getChildAt(0);shade.animate().cancel();shade.animate().alpha(0).setDuration(150).setInterpolator(MOTION_EXIT).start();
         for(int i=0;i<copyMenuItems.size();i++){
             View item=copyMenuItems.get(i);item.setEnabled(false);item.animate().cancel();
@@ -813,9 +843,10 @@ public class MainActivity extends AppCompatActivity {
         if(importAccountButton!=null)importAccountButton.setEnabled(accountEditable());
         miningActionFab.setEnabled(enabled);miningActionFab.setContentDescription(label);miningActionFab.setTooltipText(label);
         updateFabIcon(miningActionFab,running||stopping?R.drawable.ic_stop_mining:R.drawable.ic_pickaxe_mining,true);
-        String logLabel=copyOverlay==null?"复制与导出":"关闭复制菜单";
+        boolean menuExpanded=copyOverlay!=null&&!copyMenuClosing;
+        String logLabel=menuExpanded?"关闭复制菜单":"复制与导出";
         logActionFab.setContentDescription(logLabel);logActionFab.setTooltipText(logLabel);
-        updateFabIcon(logActionFab,copyOverlay==null?R.drawable.ic_copy_menu:R.drawable.ic_close_menu,false);
+        updateFabIcon(logActionFab,menuExpanded?R.drawable.ic_close_menu:R.drawable.ic_copy_menu,logs&&!tabletSupportVisible());
         FloatingActionButton target=logs?logActionFab:miningActionFab,old=primaryFab;
         boolean visible=!editingIme&&!(logs&&tabletSupportVisible());
         if(!visible){
@@ -1047,7 +1078,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout accountActions=horizontal();add(form,accountActions,12);
         importAccountButton=action("导入配置",true);configActionIcon(importAccountButton,R.drawable.ic_clipboard_import);importAccountButton.setOnClickListener(x->importAccountClipboard());
         accountActions.addView(importAccountButton,new LinearLayout.LayoutParams(0,dp(48),1));
-        MaterialButton exportAccount=action("导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
+        ExportRippleButton exportAccount=new ExportRippleButton();styleAction(exportAccount,"导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
         LinearLayout.LayoutParams accountExportP=new LinearLayout.LayoutParams(0,dp(48),1);accountExportP.setMarginStart(dp(8));accountActions.addView(exportAccount,accountExportP);
         LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
         LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
@@ -1641,32 +1672,110 @@ public class MainActivity extends AppCompatActivity {
         b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);b.setIconTint(ColorStateList.valueOf(0xffc8d5e1));
         b.setMinWidth(0);b.setMinimumWidth(0);b.setPaddingRelative(dp(8),0,dp(8),0);
     }
-    private void showExportFeedback(){
-        MaterialButton b=exportAccountButton;if(b==null)return;
-        if(resetExportFeedback!=null)ui.removeCallbacks(resetExportFeedback);
-        if(exportFeedback!=null){android.animation.ValueAnimator previous=exportFeedback;exportFeedback=null;previous.cancel();}
-        b.setText("已导出");b.setIconResource(R.drawable.ic_action_check);b.setContentDescription("配置已导出至剪贴板");
-        b.setBackgroundTintList(ColorStateList.valueOf(0xff96e1ce));b.setStrokeColor(ColorStateList.valueOf(0xff96e1ce));
-        b.setTextColor(0xff00382e);b.setIconTint(ColorStateList.valueOf(0xff00382e));
-        if(motionEnabled()){
-            b.animate().cancel();b.setScaleX(.96f);b.setScaleY(.96f);b.animate().scaleX(1).scaleY(1).setDuration(180).setInterpolator(MOTION_ENTER).start();
+    // MaterialButton retains its normal pressed ripple, outline and touch
+    // target. The success layer is a separate, touch-origin reveal which
+    // runs only after ClipboardManager.setPrimaryClip succeeds.
+    private final class ExportRippleButton extends MaterialButton{
+        private final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path clipPath=new android.graphics.Path(),circlePath=new android.graphics.Path();
+        private final android.graphics.RectF clipRect=new android.graphics.RectF();
+        private final android.graphics.drawable.Drawable checkGlyph;
+        private android.animation.ValueAnimator feedback;
+        private Runnable staticReset;
+        private boolean showingSuccess=false,gesture=false,touchReady=false,dispatchingTouchClick=false;
+        private int touchEpoch=0;
+        private float touchX,touchY,originX=.5f,originY=.5f,reveal=0f,opacity=0f;
+        ExportRippleButton(){
+            super(MainActivity.this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            android.graphics.drawable.Drawable icon=androidx.appcompat.content.res.AppCompatResources.getDrawable(MainActivity.this,R.drawable.ic_action_check);
+            checkGlyph=icon==null?null:icon.mutate();
         }
-        resetExportFeedback=()->{
-            if(isDestroyed())return;
-            Runnable settle=()->{b.setText("导出配置");b.setIconResource(R.drawable.ic_clipboard_export);b.setContentDescription(null);b.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));b.setStrokeColor(ColorStateList.valueOf(0xff405163));b.setTextColor(0xffc8d5e1);b.setIconTint(ColorStateList.valueOf(0xffc8d5e1));};
-            if(!motionEnabled()){settle.run();return;}
-            android.animation.ValueAnimator fade=android.animation.ValueAnimator.ofFloat(0f,1f);exportFeedback=fade;
-            android.animation.ArgbEvaluator colors=new android.animation.ArgbEvaluator();fade.setDuration(420);fade.setInterpolator(MOTION_STANDARD);
-            fade.addUpdateListener(x->{
-                if(exportFeedback!=fade)return;float p=(Float)x.getAnimatedValue();
-                b.setBackgroundTintList(ColorStateList.valueOf((Integer)colors.evaluate(p,0xff96e1ce,0x0096e1ce)));
-                b.setStrokeColor(ColorStateList.valueOf((Integer)colors.evaluate(p,0xff96e1ce,0xff405163)));
-                int ink=(Integer)colors.evaluate(p,0xff00382e,0xffc8d5e1);
-                b.setTextColor(ink);b.setIconTint(ColorStateList.valueOf(ink));
+        @Override public boolean onTouchEvent(android.view.MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==android.view.MotionEvent.ACTION_DOWN){
+                ++touchEpoch;gesture=true;touchReady=false;touchX=event.getX();touchY=event.getY();
+            }else if(action==android.view.MotionEvent.ACTION_CANCEL){gesture=false;touchReady=false;}
+            else if(action==android.view.MotionEvent.ACTION_UP){
+                touchReady=gesture&&event.getX()>=0&&event.getY()>=0&&event.getX()<=getWidth()&&event.getY()<=getHeight();
+                gesture=false;
+            }
+            boolean handled=super.onTouchEvent(event);
+            if(action==android.view.MotionEvent.ACTION_UP){
+                int epoch=touchEpoch;
+                // View may post performClick; clear an unused gesture after it.
+                post(()->{if(epoch==touchEpoch)touchReady=false;});
+            }
+            return handled;
+        }
+        @Override public boolean performClick(){
+            dispatchingTouchClick=touchReady;touchReady=false;
+            try{return super.performClick();}finally{dispatchingTouchClick=false;}
+        }
+        private void cancelFeedback(){
+            if(staticReset!=null){ui.removeCallbacks(staticReset);staticReset=null;}
+            if(feedback!=null){android.animation.ValueAnimator old=feedback;feedback=null;old.cancel();}
+        }
+        private void settle(){
+            showingSuccess=false;reveal=opacity=0f;
+            setText("导出配置");setIconResource(R.drawable.ic_clipboard_export);setContentDescription(null);
+            setTextColor(0xffc8d5e1);setIconTint(ColorStateList.valueOf(0xffc8d5e1));invalidate();
+        }
+        void success(){
+            cancelFeedback();
+            originX=dispatchingTouchClick&&getWidth()>0?Math.max(0f,Math.min(1f,touchX/getWidth())):.5f;
+            originY=dispatchingTouchClick&&getHeight()>0?Math.max(0f,Math.min(1f,touchY/getHeight())):.5f;
+            showingSuccess=true;reveal=0f;opacity=1f;
+            // Keep the accessibility label and measurement on the actual
+            // button; paint both color variants at exactly the same baseline.
+            setText("已导出");setIconResource(R.drawable.ic_action_check);
+            setContentDescription("配置已导出至剪贴板");
+            setTextColor(android.graphics.Color.TRANSPARENT);setIconTint(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+            if(!motionEnabled()){
+                reveal=1f;invalidate();staticReset=()->{staticReset=null;settle();};ui.postDelayed(staticReset,1000);return;
+            }
+            android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(0f,1600f);
+            feedback=animator;animator.setDuration(1600);animator.setInterpolator(new android.view.animation.LinearInterpolator());
+            animator.addUpdateListener(x->{
+                if(feedback!=animator)return;float time=(Float)x.getAnimatedValue();
+                reveal=MOTION_ENTER.getInterpolation(Math.min(1f,time/480f));
+                opacity=1f-MOTION_STANDARD.getInterpolation(Math.max(0f,Math.min(1f,(time-1000f)/600f)));
+                invalidate();
             });
-            fade.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator x){if(exportFeedback==fade){exportFeedback=null;settle.run();}}});fade.start();
-        };ui.postDelayed(resetExportFeedback,1200);
+            animator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator x){
+                if(feedback==animator){feedback=null;settle();}
+            }});animator.start();
+        }
+        private void drawSuccessLabel(android.graphics.Canvas canvas,int color){
+            ink.set(getPaint());ink.setColor(color);ink.setAlpha(255);ink.setStyle(android.graphics.Paint.Style.FILL);ink.setTextAlign(android.graphics.Paint.Align.LEFT);
+            String label="已导出";float textWidth=ink.measureText(label);
+            int iconSize=getIconSize(),gap=getIconPadding();
+            float start=(getWidth()-textWidth-iconSize-gap)/2f;
+            float baseline=getBaseline();if(baseline<0)baseline=getHeight()/2f-(ink.ascent()+ink.descent())/2f;
+            canvas.drawText(label,start+iconSize+gap,baseline,ink);
+            if(checkGlyph!=null){
+                int left=Math.round(start),top=Math.round((getHeight()-iconSize)/2f);
+                checkGlyph.setBounds(left,top,left+iconSize,top+iconSize);checkGlyph.setTint(color);checkGlyph.draw(canvas);
+            }
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas){
+            super.onDraw(canvas);
+            if(!showingSuccess)return;
+            drawSuccessLabel(canvas,0xffc8d5e1);
+            if(reveal<=0f||opacity<=0f)return;
+            float w=getWidth(),h=getHeight(),x=w*originX,y=h*originY;
+            float radius=(float)Math.hypot(Math.max(x,w-x),Math.max(y,h-y))+dp(2);
+            clipRect.set(0,0,w,h);clipPath.reset();clipPath.addRoundRect(clipRect,getCornerRadius(),getCornerRadius(),android.graphics.Path.Direction.CW);
+            circlePath.reset();circlePath.addCircle(x,y,radius*reveal,android.graphics.Path.Direction.CW);
+            int save=canvas.save();canvas.clipPath(clipPath);canvas.clipPath(circlePath);
+            // Fade the whole green layer together, including its dark check
+            // and label, rather than darkening glyphs outside the green area.
+            int layer=canvas.saveLayerAlpha(0,0,w,h,Math.round(255*opacity));
+            canvas.drawColor(0xff96e1ce);drawSuccessLabel(canvas,0xff00382e);
+            canvas.restoreToCount(layer);canvas.restoreToCount(save);
+        }
+        @Override protected void onDetachedFromWindow(){cancelFeedback();settle();super.onDetachedFromWindow();}
     }
+    private void showExportFeedback(){if(exportAccountButton!=null)exportAccountButton.success();}
     private void exportAccountClipboard(){
         try{
             JSONObject config=new JSONObject().put("format",ACCOUNT_FORMAT).put("pool",pool.getText().toString()).put("wallet",wallet.getText().toString());
