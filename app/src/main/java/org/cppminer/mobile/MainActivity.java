@@ -1111,7 +1111,7 @@ public class MainActivity extends AppCompatActivity {
             if(!checked){extremeMode=false;return;}
             setExtremeChecked(false);
             showAnchoredConfirm(extremeSwitch,"极限模式：高温与设备损耗警告",
-                "持续满负荷挖矿可能产生高温、增加电池老化和硬件损耗，极端情况下可能损坏设备。请做好主动散热，避免在密闭空间、被褥上或无人看管时运行。离开界面和熄屏不会自动停止；请使用通知栏或应用内的停止按钮。系统温控、电池过热保护仍然有效，但无法保证设备不会受损。",null,null,"确认开启",()->{
+                "持续满负荷挖矿可能产生高温、增加电池老化和硬件损耗，极端情况下可能损坏设备。请做好主动散热，避免在密闭空间、被褥上或无人看管时运行。离开界面和熄屏不会自动停止；请使用通知栏或应用内的停止按钮。系统温控、电池过热保护仍然有效，但无法保证设备不会受损。",null,null,"我已了解风险，开启",()->{
                     if(running||engineBusy.get()||ExtremeSession.read(this)!=null)return;
                     extremeMode=true;setExtremeChecked(true);
                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
