@@ -1849,6 +1849,22 @@ public class MainActivity extends AppCompatActivity {
     private void restoreModalAccessibility(java.util.IdentityHashMap<View,Integer> values){
         for(java.util.Map.Entry<View,Integer> e:values.entrySet())e.getKey().setImportantForAccessibility(e.getValue());
     }
+    // Capture once per transition, not once per animation frame. The snapshot
+    // is only a transient render surface; the real dialog retains its state.
+    private android.graphics.Bitmap modalSnapshot(View view){
+        int width=Math.max(1,view.getWidth()),height=Math.max(1,view.getHeight());
+        // Bound the temporary pixel buffer on high-density tablets.
+        float scale=(float)Math.min(1.0,Math.sqrt(4000000.0/((double)width*height)));
+        int bitmapWidth=Math.max(1,Math.round(width*scale)),bitmapHeight=Math.max(1,Math.round(height*scale));
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(bitmapWidth,bitmapHeight,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);
+        canvas.scale(bitmapWidth/(float)width,bitmapHeight/(float)height);
+        float alpha=view.getAlpha();
+        // View.draw captures the local contents rather than its parent-space
+        // transformation. Normalize alpha for a hidden anchor or dialog.
+        try{view.setAlpha(1f);view.draw(canvas);}finally{view.setAlpha(alpha);}
+        return bitmap;
+    }
     private void animateAnchoredModal(FrameLayout overlay,LinearLayout screen,View anchor,boolean enter,Runnable done){
         Runnable finish=()->{
             screen.setClipBounds(null);screen.setAlpha(enter?1f:0f);anchor.setAlpha(enter?0f:1f);
@@ -1859,44 +1875,70 @@ public class MainActivity extends AppCompatActivity {
         android.graphics.Rect visible=new android.graphics.Rect();
         if(!anchor.getGlobalVisibleRect(visible)||visible.height()<dp(24))source.set(dest.centerX()-dp(80),dest.centerY()-dp(24),dest.centerX()+dp(80),dest.centerY()+dp(24));
         final android.graphics.RectF from=source,to=dest;
-        // Render the actual anchor (including its icon) without depending on
-        // View alpha, then crossfade its contents into the dialog surface.
-        final android.graphics.Bitmap anchorBitmap=android.graphics.Bitmap.createBitmap(Math.max(1,anchor.getWidth()),Math.max(1,anchor.getHeight()),android.graphics.Bitmap.Config.ARGB_8888);
-        anchor.draw(new android.graphics.Canvas(anchorBitmap));
-        final android.graphics.RectF shape=new android.graphics.RectF();
+        final android.graphics.Bitmap anchorBitmap,dialogBitmap;
+        try{
+            anchorBitmap=modalSnapshot(anchor);
+            dialogBitmap=modalSnapshot(screen);
+        }catch(RuntimeException|OutOfMemoryError unavailable){
+            finish.run();return;
+        }
+        final android.graphics.RectF shape=new android.graphics.RectF(),contentBounds=new android.graphics.RectF();
         final float[] progress={enter?0f:1f};
-        final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG|android.graphics.Paint.FILTER_BITMAP_FLAG);
+        final android.graphics.Paint surfacePaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        final android.graphics.Paint bitmapPaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG|android.graphics.Paint.FILTER_BITMAP_FLAG);
+        final android.graphics.Path mask=new android.graphics.Path();
         final android.animation.ArgbEvaluator colors=new android.animation.ArgbEvaluator();
         View morph=new View(this){
             @Override protected void onDraw(android.graphics.Canvas c){
                 float p=progress[0],radius=motionLerp(dp(14),dp(28),p);
-                paint.setColor((Integer)colors.evaluate(p,0xff1a2330,0xff202b36));paint.setAlpha(255);c.drawRoundRect(shape,radius,radius,paint);
-                float fade=1f-motionSmooth(p/.32f);
-                if(fade>0){
-                    int save=c.save();android.graphics.Path clip=new android.graphics.Path();clip.addRoundRect(shape,radius,radius,android.graphics.Path.Direction.CW);c.clipPath(clip);
-                    paint.setAlpha(Math.round(255*fade));
-                    float x=shape.centerX()-anchorBitmap.getWidth()/2f,y=shape.centerY()-anchorBitmap.getHeight()/2f;
-                    c.drawBitmap(anchorBitmap,x,y,paint);c.restoreToCount(save);paint.setAlpha(255);
+                surfacePaint.setColor((Integer)colors.evaluate(p,0xff1a2330,0xff202b36));
+                c.drawRoundRect(shape,radius,radius,surfacePaint);
+                int save=c.save();
+                mask.reset();mask.addRoundRect(shape,radius,radius,android.graphics.Path.Direction.CW);c.clipPath(mask);
+                // Both content layers use the evolving container's local
+                // coordinates. Nothing is drawn at the final screen location
+                // until the transition reaches its destination.
+                float anchorOpacity=1f-motionSmooth(p/.32f);
+                if(anchorOpacity>0f){
+                    float w=anchor.getWidth(),h=anchor.getHeight();
+                    contentBounds.set(shape.centerX()-w/2f,shape.centerY()-h/2f,shape.centerX()+w/2f,shape.centerY()+h/2f);
+                    bitmapPaint.setAlpha(Math.round(255*anchorOpacity));
+                    c.drawBitmap(anchorBitmap,null,contentBounds,bitmapPaint);
                 }
+                float dialogOpacity=motionSmooth((p-.28f)/.48f);
+                if(dialogOpacity>0f){
+                    // Fit width uniformly: text and icons keep their aspect
+                    // ratio. The top edge follows the moving container;
+                    // additional rows are revealed as its height grows.
+                    // When the source is wider than the target, center the
+                    // dialog rather than stretching its typography.
+                    float scale=Math.min(1f,shape.width()/Math.max(1f,to.width()));
+                    float w=to.width()*scale,h=to.height()*scale;
+                    float x=shape.centerX()-w/2f,y=shape.top+Math.max(0f,(shape.height()-h)/2f);
+                    contentBounds.set(x,y,x+w,y+h);
+                    bitmapPaint.setAlpha(Math.round(255*dialogOpacity));
+                    c.drawBitmap(dialogBitmap,null,contentBounds,bitmapPaint);
+                }
+                c.restoreToCount(save);
+                bitmapPaint.setAlpha(255);
             }
-        };morph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        overlay.addView(morph,0,new FrameLayout.LayoutParams(-1,-1));anchor.setAlpha(0);
+        };
+        morph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // The live view remains laid out but entirely hidden. Showing it
+        // with a clip at the destination caused the stationary text artifact.
+        screen.setClipBounds(null);screen.setAlpha(0f);anchor.setAlpha(0f);
+        overlay.addView(morph,0,new FrameLayout.LayoutParams(-1,-1));
         android.graphics.drawable.ColorDrawable scrim=new android.graphics.drawable.ColorDrawable(0x88000000);overlay.setBackground(scrim);
         android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(enter?0f:1f,enter?1f:0f);
         animator.setDuration(enter?450:350);
         android.graphics.Path curve=new android.graphics.Path();curve.moveTo(0f,0f);
         curve.cubicTo(.05f,0f,.133333f,.06f,.166666f,.4f);curve.cubicTo(.208333f,.82f,.25f,1f,1f,1f);
         animator.setInterpolator(new android.view.animation.PathInterpolator(curve));
-        android.animation.ValueAnimator.AnimatorUpdateListener update=x->{
+        animator.addUpdateListener(x->{
             float p=(Float)x.getAnimatedValue();progress[0]=p;
             shape.set(motionLerp(from.left,to.left,p),motionLerp(from.top,to.top,p),motionLerp(from.right,to.right,p),motionLerp(from.bottom,to.bottom,p));
             scrim.setAlpha(Math.round(255*motionSmooth(p)));morph.invalidate();
-            screen.setAlpha(motionSmooth((p-.36f)/.50f));
-            int l=Math.max(0,Math.min(screen.getWidth(),Math.round(shape.left-to.left))),t=Math.max(0,Math.min(screen.getHeight(),Math.round(shape.top-to.top)));
-            int r=Math.max(l,Math.min(screen.getWidth(),Math.round(shape.right-to.left))),b=Math.max(t,Math.min(screen.getHeight(),Math.round(shape.bottom-to.top)));
-            screen.setClipBounds(new android.graphics.Rect(l,t,r,b));
-        };
-        animator.addUpdateListener(update);
+        });
         animator.addListener(new android.animation.AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(android.animation.Animator x){
                 overlay.removeView(morph);finish.run();
