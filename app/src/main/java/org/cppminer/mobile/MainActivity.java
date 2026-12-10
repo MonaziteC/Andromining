@@ -72,7 +72,7 @@ public class MainActivity extends AppCompatActivity {
     private final ArrayList<View> copyMenuItems=new ArrayList<>();
     private PayloadManager payloadManager;
     private boolean anchoredConfirmOpen=false;
-    private ExportRippleButton exportAccountButton;
+    private ClipboardRippleButton exportAccountButton;
     private FrameLayout logFrame;
     private View logContent,copyOverlay;
     private androidx.activity.OnBackPressedCallback copyBack;
@@ -148,7 +148,7 @@ public class MainActivity extends AppCompatActivity {
         @Override public void onServiceDisconnected(ComponentName n){labService=null;labStarting=false;if(running&&bridgeTask!=null)halt("调试服务断开");setDebugChecked(false);refreshBridgeUi();}
     };
     private TextView debugStatus;
-    private MaterialButton debugPair;
+    private ClipboardRippleButton debugPair;
     private String bridgeTask;
     private boolean changingDebug=false,bridgeUnsafe=false;
     private volatile boolean bridgeWriterSafe=true;
@@ -1088,7 +1088,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout accountActions=horizontal();add(form,accountActions,12);
         importAccountButton=action("导入配置",true);configActionIcon(importAccountButton,R.drawable.ic_clipboard_import);importAccountButton.setOnClickListener(x->importAccountClipboard());
         accountActions.addView(importAccountButton,new LinearLayout.LayoutParams(0,dp(48),1));
-        ExportRippleButton exportAccount=new ExportRippleButton();styleAction(exportAccount,"导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
+        ClipboardRippleButton exportAccount=new ClipboardRippleButton("导出配置","已导出",R.drawable.ic_clipboard_export,"配置已导出至剪贴板");styleAction(exportAccount,"导出配置",true);exportAccountButton=exportAccount;configActionIcon(exportAccount,R.drawable.ic_clipboard_export);exportAccount.setOnClickListener(x->exportAccountClipboard());
         LinearLayout.LayoutParams accountExportP=new LinearLayout.LayoutParams(0,dp(48),1);accountExportP.setMarginStart(dp(8));accountActions.addView(exportAccount,accountExportP);
         LinearLayout payloadCard=card(settingsRight,0);add(payloadCard,heading("算法载荷"),0);
         LinearLayout payloadInfo=vertical(14);payloadInfo.setBackground(panel(0xff253b40,14));add(payloadCard,payloadInfo,12);
@@ -1124,12 +1124,18 @@ public class MainActivity extends AppCompatActivity {
         debugSwitch.setText("调试模式");debugSwitch.setMinHeight(dp(48));add(runCard,debugSwitch,0);
         add(runCard,muted("通过已授权 ADB 自动运行 AMP 并回传日志，支持熄屏；启用时持续耗电。",13),4);
         debugStatus=muted("",12);add(runCard,debugStatus,6);debugStatus.setVisibility(View.GONE);
-        debugPair=action("复制连接令牌",true);add(runCard,debugPair,8);debugPair.setVisibility(View.GONE);
-        debugPair.setOnClickListener(v->{String token=bridge.token();if(token.isEmpty())return;
-            ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData clip=ClipData.newPlainText("AutoLab token",token);
-            if(Build.VERSION.SDK_INT>=33){android.os.PersistableBundle extras=new android.os.PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);}
-            c.setPrimaryClip(clip);Toast.makeText(this,"令牌已复制，仅提供给可信电脑",Toast.LENGTH_SHORT).show();});
+        debugPair=new ClipboardRippleButton("复制连接令牌","已复制",R.drawable.ic_copy_menu,"令牌已复制，仅提供给可信电脑");
+        styleAction(debugPair,"复制连接令牌",true);configActionIcon(debugPair,R.drawable.ic_copy_menu);add(runCard,debugPair,8);debugPair.setVisibility(View.GONE);
+        debugPair.setOnClickListener(v->{
+            try{
+                String token=bridge.token();if(token.isEmpty())return;
+                ClipboardManager c=getSystemService(ClipboardManager.class);
+                if(c==null)throw new IllegalStateException("剪贴板不可用");
+                ClipData clip=ClipData.newPlainText("AutoLab token",token);
+                android.os.PersistableBundle extras=new android.os.PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);
+                c.setPrimaryClip(clip);debugPair.success();
+            }catch(Exception ex){Toast.makeText(this,"复制令牌失败",Toast.LENGTH_SHORT).show();}
+        });
         debugSwitch.setOnCheckedChangeListener((v,checked)->{
             if(changingDebug)return;
             if(running||engineBusy.get()||importBusy.get()||bridge.busy()||bridgeUnsafe){setDebugChecked(bridge.enabled());return;}
@@ -1685,18 +1691,21 @@ public class MainActivity extends AppCompatActivity {
     // MaterialButton retains its normal pressed ripple, outline and touch
     // target. The success layer is a separate, touch-origin reveal which
     // runs only after ClipboardManager.setPrimaryClip succeeds.
-    private final class ExportRippleButton extends MaterialButton{
+    private final class ClipboardRippleButton extends MaterialButton{
         private final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path clipPath=new android.graphics.Path(),circlePath=new android.graphics.Path();
         private final android.graphics.RectF clipRect=new android.graphics.RectF();
         private final android.graphics.drawable.Drawable checkGlyph;
+        private final String normalLabel,successLabel,successDescription;
+        private final int normalIcon;
         private android.animation.ValueAnimator feedback;
         private Runnable staticReset;
         private boolean showingSuccess=false,gesture=false,touchReady=false,dispatchingTouchClick=false;
         private int touchEpoch=0;
         private float touchX,touchY,originX=.5f,originY=.5f,reveal=0f,opacity=0f;
-        ExportRippleButton(){
+        ClipboardRippleButton(String normalLabel,String successLabel,int normalIcon,String successDescription){
             super(MainActivity.this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            this.normalLabel=normalLabel;this.successLabel=successLabel;this.normalIcon=normalIcon;this.successDescription=successDescription;
             android.graphics.drawable.Drawable icon=androidx.appcompat.content.res.AppCompatResources.getDrawable(MainActivity.this,R.drawable.ic_action_check);
             checkGlyph=icon==null?null:icon.mutate();
         }
@@ -1727,7 +1736,7 @@ public class MainActivity extends AppCompatActivity {
         }
         private void settle(){
             showingSuccess=false;reveal=opacity=0f;
-            setText("导出配置");setIconResource(R.drawable.ic_clipboard_export);setContentDescription(null);
+            setText(normalLabel);setIconResource(normalIcon);setContentDescription(null);
             setTextColor(0xffc8d5e1);setIconTint(ColorStateList.valueOf(0xffc8d5e1));invalidate();
         }
         void success(){
@@ -1737,8 +1746,8 @@ public class MainActivity extends AppCompatActivity {
             showingSuccess=true;reveal=0f;opacity=1f;
             // Keep the accessibility label and measurement on the actual
             // button; paint both color variants at exactly the same baseline.
-            setText("已导出");setIconResource(R.drawable.ic_action_check);
-            setContentDescription("配置已导出至剪贴板");
+            setText(successLabel);setIconResource(R.drawable.ic_action_check);
+            setContentDescription(successDescription);
             setTextColor(android.graphics.Color.TRANSPARENT);setIconTint(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
             if(!motionEnabled()){
                 reveal=1f;invalidate();staticReset=()->{staticReset=null;settle();};ui.postDelayed(staticReset,1000);return;
@@ -1757,7 +1766,7 @@ public class MainActivity extends AppCompatActivity {
         }
         private void drawSuccessLabel(android.graphics.Canvas canvas,int color){
             ink.set(getPaint());ink.setColor(color);ink.setAlpha(255);ink.setStyle(android.graphics.Paint.Style.FILL);ink.setTextAlign(android.graphics.Paint.Align.LEFT);
-            String label="已导出";float textWidth=ink.measureText(label);
+            String label=successLabel;float textWidth=ink.measureText(label);
             int iconSize=getIconSize(),gap=getIconPadding();
             float start=(getWidth()-textWidth-iconSize-gap)/2f;
             float baseline=getBaseline();if(baseline<0)baseline=getHeight()/2f-(ink.ascent()+ink.descent())/2f;
